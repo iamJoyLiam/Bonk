@@ -766,7 +766,11 @@ final class SFTPService {
     /// Upload a local file to the remote path. Returns an AsyncStream of progress (0.0 - 1.0).
     func upload(_ localURL: URL, to remotePath: String? = nil) -> AsyncThrowingStream<Double, Error> {
         AsyncThrowingStream { continuation in
-            Task { [weak self] in
+            // The transfer runs in an unstructured Task, so consumer-side
+            // cancellation (closing the SFTP window or dropping a file view)
+            // used to leave the upload writing chunks forever. Termination is
+            // the only signal available here, so forward it to the task.
+            let task = Task { [weak self] in
                 guard let self else { continuation.finish(); return }
                 do {
                     try await performUpload(localURL, to: remotePath, continuation: continuation)
@@ -775,6 +779,7 @@ final class SFTPService {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
@@ -792,6 +797,9 @@ final class SFTPService {
             let total = (attrs?[.size] as? UInt64) ?? 0
             let transferID = UUID()
             transfers.append(SFTPTransfer(id: transferID, filename: filename, direction: .upload, totalBytes: total, transferredBytes: 0, isComplete: false, error: nil))
+            // A transport fallback restarts at byte zero. Keep the displayed
+            // progress monotonic so a retry never looks like a new failure.
+            let progressGate = SFTPProgressGate()
             do {
                 try await transferring {
                     guard let current = self.channel ?? self.vnextChannel else {
@@ -799,6 +807,7 @@ final class SFTPService {
                     }
                     try await current.upload(localURL, to: targetPath, operationID: transferID, onProgress: { [weak self] progress in
                     let clamped = min(max(progress, 0), 1)
+                    guard progressGate.accept(clamped) else { return }
                     guard SFTPProgressThrottler.shared.shouldEmit(id: transferID, progress: clamped) else { return }
                     Task { @MainActor in
                         guard let self else { return }

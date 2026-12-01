@@ -89,6 +89,41 @@ final class HostSidebarActivationTests: XCTestCase {
         XCTAssertEqual(sm.tabs.count, 1, "repeated single clicks must not spawn tabs")
     }
 
+    // MARK: - Duplicate-host tabs must not steal the selection
+
+    /// The sidebar click round-trip used to resolve a host to `tabs.last`.
+    /// With two tabs for one host, clicking the first tab ended with the second
+    /// selected — the reported intermittent "clicking tab 1 selects tab 2".
+    func testSidebarActivationPrefersTheTabThatWasActuallyActive() {
+        let sm = SessionManager()
+        let sameHost = makeHost("same")
+        sm.openTab(for: sameHost)
+        let firstID = try! XCTUnwrap(sm.tabs.first?.id)
+        sm.openTab(for: sameHost)
+        let secondID = try! XCTUnwrap(sm.tabs.last?.id)
+        XCTAssertNotEqual(firstID, secondID)
+        XCTAssertEqual(sm.activeTabID, secondID, "precondition")
+
+        // This is what HostListView's activeTabID -> selectedHostID -> click
+        // chain does: it names the tab the user actually selected.
+        sm.sidebarSingleClick(host: sameHost, preferredTabID: firstID)
+
+        XCTAssertEqual(sm.activeTabID, firstID)
+    }
+
+    func testSidebarActivationWithoutPreferenceIsDeterministicForDuplicateHost() {
+        let sm = SessionManager()
+        let sameHost = makeHost("same")
+        sm.openTab(for: sameHost)
+        let firstID = try! XCTUnwrap(sm.tabs.first?.id)
+        sm.openTab(for: sameHost)
+
+        sm.activeTabID = firstID
+        sm.sidebarSingleClick(host: sameHost)
+
+        XCTAssertEqual(sm.activeTabID, firstID, "a single click must not pick the other duplicate")
+    }
+
     // MARK: - Double click opens
 
     func testDoubleClickOpensHostThatHasNoTab() {

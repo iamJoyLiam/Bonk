@@ -10,7 +10,40 @@
 
 import Darwin
 import Foundation
+import NIOConcurrencyHelpers
 import os.log
+
+/// Shared state for the SFTP PTY output callback.
+///
+/// The auth responder is only useful while ssh is still authenticating. After
+/// the `sftp>` prompt it has nothing to do, and running it on every progress
+/// chunk of a large transfer put a `String.replacingOccurrences` call in the
+/// hot output path — the stack where the Nov 24 crash was captured.
+private final class SFTPOutputState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var authenticating = true
+    private var lastOutputAt = Date()
+
+    func finishAuthentication() {
+        lock.lock(); defer { lock.unlock() }
+        authenticating = false
+    }
+
+    func shouldObserveAuth() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return authenticating
+    }
+
+    func touch() {
+        lock.lock(); defer { lock.unlock() }
+        lastOutputAt = Date()
+    }
+
+    func stalled(for seconds: TimeInterval) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date().timeIntervalSince(lastOutputAt) > seconds
+    }
+}
 
 /// OpenSSH-backed network transport.
 ///
@@ -22,6 +55,10 @@ final class OpenSSHBackend: @unchecked Sendable {
     let generation: UUID
 
     private static let diagnosticTailLimit = 4096
+    /// A silent sftp process is a wedged transfer. Bounded readiness alone is
+    /// not enough: a `put` can accept the command and then stop producing
+    /// progress forever on a dead link.
+    private static let sftpStallTimeout: TimeInterval = 120
 
     private let lock = NSLock()
     private var activeProcess: OpenSSHProcessTransport?
@@ -553,11 +590,21 @@ final class OpenSSHBackend: @unchecked Sendable {
         let session = PTYSession()
         let rawStream = session.makeRawOutputStream()
         let responder = makeAuthResponder(process: process, allowInteractivePrompt: true)
+        let outputState = SFTPOutputState()
         registerProcess?(process)
-        session.startProcess(fileDescriptor: process.masterFD, onExit: {}, onOutput: { data in responder.observe(data); onOutput?(data) })
+        session.startProcess(fileDescriptor: process.masterFD, onExit: {}, onOutput: { data in
+            // Credential prompts belong to the auth phase only. Once sftp is
+            // ready, progress output must not run through the responder's
+            // string parsing (that was the crashing path on slow large puts).
+            if outputState.shouldObserveAuth() { responder.observe(data) }
+            outputState.touch()
+            onOutput?(data)
+        })
 
         do {
-            var output = ""
+            // A `put` on a slow link emits a continuous progress stream. Keeping
+            // the whole session in memory only serves the final error message.
+            var output = BoundedTextTail(limit: Self.diagnosticTailLimit)
             var streamIterator = rawStream.makeAsyncIterator()
             // Wait for the initial `sftp>` prompt before writing anything:
             // commands sent while sftp is still connecting (cold
@@ -572,6 +619,9 @@ final class OpenSSHBackend: @unchecked Sendable {
                 guard let chunk = await streamIterator.next() else { break }
                 readyBuffer.append(chunk); output.append(chunk)
             }
+            // Authentication is over: sftp accepted the session and printed its
+            // prompt. Stop feeding every subsequent chunk to the auth responder.
+            outputState.finishAuthentication()
             for command in commands {
                 try process.write(Data((command + "\n").utf8))
                 var chunkBuffer = ""
@@ -580,6 +630,11 @@ final class OpenSSHBackend: @unchecked Sendable {
                     chunkBuffer.append(chunk); output.append(chunk)
                     if Self.sftpPromptAppeared(in: chunkBuffer) { break }
                     if chunkBuffer.count > 128 * 1024 { break }
+                    if outputState.stalled(for: Self.sftpStallTimeout) {
+                        throw SSHServiceError.connectionFailed(
+                            "OpenSSH SFTP stopped responding for \(Int(Self.sftpStallTimeout)) seconds."
+                        )
+                    }
                 }
                 let cleaned = Self.cleanCommandOutput(chunkBuffer)
                 if Self.sftpOutputContainsError(cleaned) { throw SSHServiceError.connectionFailed(cleaned) }
@@ -589,13 +644,13 @@ final class OpenSSHBackend: @unchecked Sendable {
             let status = await process.waitForExit()
             session.close(); process.close(); registerProcess?(nil)
             guard status == 0 else {
-                let detail = Self.cleanCommandOutput(output)
+                let detail = Self.cleanCommandOutput(output.value)
                 throw SSHServiceError.connectionFailed(
                     detail.isEmpty ? "OpenSSH SFTP exited with status \(status)." :
                         (SSHErrorMessageParser.explain(detail, host: config.host, jumpHost: config.jumpHost?.host) ?? detail)
                 )
             }
-            return Self.cleanCommandOutput(output)
+            return Self.cleanCommandOutput(output.value)
         } catch {
             registerProcess?(nil); session.close(); process.close(); throw error
         }

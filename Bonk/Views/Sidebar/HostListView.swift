@@ -154,7 +154,13 @@ struct HostListView: View {
                 guard let newValue,
                       let host = hosts.first(where: { $0.id == newValue })
                 else { return }
-                sessionManager.sidebarSingleClick(host: host)
+                // This handler also fires for the programmatic sync above. Name
+                // the tab the user actually clicked when its host matches, so a
+                // second tab for the same host cannot steal the selection.
+                let preferred = sessionManager.activeTab?.hostItem.id == newValue
+                    ? sessionManager.activeTabID
+                    : nil
+                sessionManager.sidebarSingleClick(host: host, preferredTabID: preferred)
             }
 
             Divider()

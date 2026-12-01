@@ -35,8 +35,8 @@ extension SessionManager {
     /// Never opens a connection and never clears the active tab — a host with
     /// no tab only gets the visual highlight. Safe to run on every tap,
     /// including the first tap of a double-click.
-    func sidebarSingleClick(host: HostItem) {
-        if let tab = tab(for: host) {
+    func sidebarSingleClick(host: HostItem, preferredTabID: UUID? = nil) {
+        if let tab = tab(for: host, preferredTabID: preferredTabID) {
             selectTab(tab.id)
         }
     }
@@ -51,8 +51,19 @@ extension SessionManager {
     }
 
     /// The tab currently bound to a host, if any.
-    func tab(for host: HostItem) -> TerminalTab? {
-        tabs.last { $0.hostItem.id == host.id }
+    ///
+    /// When several tabs point at the same host the caller may name the tab the
+    /// user actually selected. Without that hint the first matching tab wins:
+    /// a deterministic choice is essential because the sidebar mirrors the
+    /// active tab back into a host selection, and a "last match" here used to
+    /// turn a click on tab 1 into a selection of tab 2.
+    func tab(for host: HostItem, preferredTabID: UUID? = nil) -> TerminalTab? {
+        if let preferredTabID,
+           let preferred = tabs.first(where: { $0.id == preferredTabID && $0.hostItem.id == host.id })
+        {
+            return preferred
+        }
+        return tabs.first { $0.hostItem.id == host.id }
     }
 
     /// Split the active pane horizontally (left-right).

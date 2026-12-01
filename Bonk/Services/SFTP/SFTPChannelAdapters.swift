@@ -86,6 +86,7 @@ final class CitadelSFTPAdapter: SFTPChannel {
         // Atomic: upload to .bonk.part, verify, then rename
         let tempRemotePath = remotePath + ".bonk.part"
         try? await sftp.remove(at: tempRemotePath)
+        var resumeOffset: UInt64 = 0
         do {
             // Commit-3: planner decision drives pool execution. Factory first,
             // legacy direct config second (harness/tests). Failure falls
@@ -100,7 +101,7 @@ final class CitadelSFTPAdapter: SFTPChannel {
                     pool = try await makePool(shards: shards)
                     try await SFTPParallelTransferEngine.parallelUploadMultiTCP(
                         handles: pool, remotePath: tempRemotePath, localURL: localURL,
-                        totalBytes: total, isCancelled: { false }, onProgress: onProgress
+                        totalBytes: total, isCancelled: { Task.isCancelled }, onProgress: onProgress
                     )
                     await closePool(pool)
                     pool = []
@@ -110,13 +111,30 @@ final class CitadelSFTPAdapter: SFTPChannel {
                 } catch {
                     await closePool(pool)
                     Log.sftp.warning("[POOL] N×TCP upload failed, fallback: \(error)")
-                    try? await sftp.remove(at: tempRemotePath)
+                    // Keep the partial .part and continue from where the pool
+                    // stopped. On a slow link restarting at byte zero is what
+                    // turns one failure into a long series of failures.
+                    resumeOffset = SFTPResumeDecision.offset(
+                        remoteSize: await remotePartSize(tempRemotePath, sftp: sftp),
+                        total: total
+                    )
+                    if resumeOffset == 0 { try? await sftp.remove(at: tempRemotePath) }
                 }
             }
-            let file = try await sftp.openFile(filePath: tempRemotePath, flags: [.write, .create, .truncate])
+            let flags: SFTPOpenFileFlags = resumeOffset > 0
+                ? [.write, .create]
+                : [.write, .create, .truncate]
+            let file = try await sftp.openFile(filePath: tempRemotePath, flags: flags)
             let remoteFile = SendableSFTPFile(file)
             do {
-                try await singleStreamUpload(localURL: localURL, total: total, remoteFile: remoteFile, onProgress: onProgress)
+                if resumeOffset > 0 {
+                    try await resumeSingleStreamUpload(
+                        localURL: localURL, total: total, resumeOffset: resumeOffset,
+                        remoteFile: remoteFile, onProgress: onProgress
+                    )
+                } else {
+                    try await singleStreamUpload(localURL: localURL, total: total, remoteFile: remoteFile, onProgress: onProgress)
+                }
                 if total == 0 { onProgress(1.0) }
                 try? await file.close()
                 try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp)
@@ -129,6 +147,12 @@ final class CitadelSFTPAdapter: SFTPChannel {
             try? await sftp.remove(at: tempRemotePath)
             throw error
         }
+    }
+
+    /// Size of a previous partial upload, if one survived a failed attempt.
+    private func remotePartSize(_ path: String, sftp: SFTPClient) async -> UInt64? {
+        let attributes = try? await sftp.getAttributes(at: path)
+        return attributes?.size
     }
 
     private func verifyAndRenameRemote(tempPath: String, finalPath: String, expectedBytes: UInt64, sftp: SFTPClient) async throws {
@@ -207,7 +231,7 @@ final class CitadelSFTPAdapter: SFTPChannel {
                     pool = try await makePool(shards: shards)
                     try await SFTPParallelTransferEngine.parallelDownloadMultiTCP(
                         handles: pool, remotePath: remotePath, localURL: tempURL,
-                        totalBytes: total, isCancelled: { false }, onProgress: onProgress
+                        totalBytes: total, isCancelled: { Task.isCancelled }, onProgress: onProgress
                     )
                     await closePool(pool)
                     pool = []

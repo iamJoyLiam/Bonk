@@ -379,6 +379,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
         // Atomic: upload to .bonk.part, verify, then rename
         let tempRemotePath = remotePath + ".bonk.part"
         try? await sftp.remove(at: tempRemotePath)
+        var resumeOffset: UInt64 = 0
         do {
             // Parallel runs on its own TCP sessions. It does not write through
             // `sftp`, so a failure leaves the live channel for the single stream.
@@ -394,7 +395,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
                             remotePath: tempRemotePath,
                             localURL: localURL,
                             totalBytes: total,
-                            isCancelled: { false },
+                            isCancelled: { Task.isCancelled },
                             onProgress: onProgress
                         )
                         // Release every pooled session before rename. A file another
@@ -416,14 +417,30 @@ private final class CitadelSFTPChannel: SFTPChannel {
                     throw err
                 } catch {
                     Log.sftp.warning("[POOL] N×TCP upload failed, fallback to single stream: \(String(describing: error))")
-                    try? await sftp.remove(at: tempRemotePath)
+                    // Keep the partial file: on a slow link restarting at byte
+                    // zero is what turns one failure into many.
+                    resumeOffset = SFTPResumeDecision.offset(
+                        remoteSize: await remotePartSize(tempRemotePath, sftp: sftp),
+                        total: total
+                    )
+                    if resumeOffset == 0 { try? await sftp.remove(at: tempRemotePath) }
                 }
             }
             //  
-            let file = try await sftp.openFile(filePath: tempRemotePath, flags: [.write, .create, .truncate])
+            let flags: SFTPOpenFileFlags = resumeOffset > 0
+                ? [.write, .create]
+                : [.write, .create, .truncate]
+            let file = try await sftp.openFile(filePath: tempRemotePath, flags: flags)
             let remoteFile = SendableSFTPFile(file)
             do {
-                try await singleStreamUpload(localURL: localURL, total: total, remoteFile: remoteFile, onProgress: onProgress)
+                if resumeOffset > 0 {
+                    try await resumeSingleStreamUpload(
+                        localURL: localURL, total: total, resumeOffset: resumeOffset,
+                        remoteFile: remoteFile, onProgress: onProgress
+                    )
+                } else {
+                    try await singleStreamUpload(localURL: localURL, total: total, remoteFile: remoteFile, onProgress: onProgress)
+                }
                 if total == 0 { onProgress(1.0) }
                 try? await file.close()
                 try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp)
@@ -436,6 +453,11 @@ private final class CitadelSFTPChannel: SFTPChannel {
             try? await sftp.remove(at: tempRemotePath)
             throw error
         }
+    }
+
+    private func remotePartSize(_ path: String, sftp: SFTPClient) async -> UInt64? {
+        let attributes = try? await sftp.getAttributes(at: path)
+        return attributes?.size
     }
 
     private func verifyAndRenameRemote(tempPath: String, finalPath: String, expectedBytes: UInt64, sftp: SFTPClient) async throws {
@@ -512,7 +534,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
                             remotePath: remotePath,
                             localURL: tempURL,
                             totalBytes: total,
-                            isCancelled: { false },
+                            isCancelled: { Task.isCancelled },
                             onProgress: onProgress
                         )
                         for handle in pool { await handle.close() }
