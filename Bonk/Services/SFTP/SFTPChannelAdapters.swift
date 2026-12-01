@@ -111,14 +111,10 @@ final class CitadelSFTPAdapter: SFTPChannel {
                 } catch {
                     await closePool(pool)
                     Log.sftp.warning("[POOL] N×TCP upload failed, fallback: \(error)")
-                    // Keep the partial .part and continue from where the pool
-                    // stopped. On a slow link restarting at byte zero is what
-                    // turns one failure into a long series of failures.
-                    resumeOffset = SFTPResumeDecision.offset(
-                        remoteSize: await remotePartSize(tempRemotePath, sftp: sftp),
-                        total: total
-                    )
-                    if resumeOffset == 0 { try? await sftp.remove(at: tempRemotePath) }
+                    // Pooled shards write out of order; size-only resume could
+                    // upload a hole-punched file. Restart cleanly from 0.
+                    try? await sftp.remove(at: tempRemotePath)
+                    resumeOffset = 0
                 }
             }
             let flags: SFTPOpenFileFlags = resumeOffset > 0

@@ -423,13 +423,11 @@ private final class CitadelSFTPChannel: SFTPChannel {
                     throw err
                 } catch {
                     Log.sftp.warning("[POOL] N×TCP upload failed, fallback to single stream: \(String(describing: error))")
-                    // Keep the partial file: on a slow link restarting at byte
-                    // zero is what turns one failure into many.
-                    resumeOffset = SFTPResumeDecision.offset(
-                        remoteSize: await remotePartSize(tempRemotePath, sftp: sftp),
-                        total: total
-                    )
-                    if resumeOffset == 0 { try? await sftp.remove(at: tempRemotePath) }
+                    // Pooled shards write out of order, so a partial .part can
+                    // contain holes yet have the right size. Size-only resume
+                    // could upload a hole-punched file; restart from 0 cleanly.
+                    try? await sftp.remove(at: tempRemotePath)
+                    resumeOffset = 0
                 }
             }
             //  
