@@ -607,7 +607,7 @@ final class OpenSSHBackend: @unchecked Sendable {
             // A `put` on a slow link emits a continuous progress stream. Keeping
             // the whole session in memory only serves the final error message.
             var output = BoundedTextTail(limit: Self.diagnosticTailLimit)
-            var streamIterator = rawStream.makeAsyncIterator()
+            let streamIterator = StreamIteratorBox(rawStream.makeAsyncIterator())
             // Wait for the initial `sftp>` prompt before writing anything:
             // commands sent while sftp is still connecting (cold
             // ControlMaster, DNS, MFA) are silently lost. Bounded so a hung
@@ -628,7 +628,18 @@ final class OpenSSHBackend: @unchecked Sendable {
                 try process.write(Data((command + "\n").utf8))
                 var chunkBuffer = ""
                 while true {
-                    guard let chunk = await streamIterator.next() else { break }
+                    // A `next()` that never returns can't be caught by checking
+                    // `stalled` after a chunk. Race it against a sleep.
+                    guard let chunk = await Self.nextChunkBounded(
+                        streamIterator, timeout: .seconds(Int(Self.sftpStallTimeout))
+                    ) else {
+                        if outputState.stalled(for: Self.sftpStallTimeout) {
+                            throw SSHServiceError.connectionFailed(
+                                "OpenSSH SFTP stopped responding for \(Int(Self.sftpStallTimeout)) seconds."
+                            )
+                        }
+                        break
+                    }
                     chunkBuffer.append(chunk); output.append(chunk)
                     if Self.sftpPromptAppeared(in: chunkBuffer) { break }
                     if chunkBuffer.count > 128 * 1024 { break }
@@ -657,6 +668,31 @@ final class OpenSSHBackend: @unchecked Sendable {
             return Self.cleanCommandOutput(output.value)
         } catch {
             registerProcess?(nil); session.close(); process.close(); throw error
+        }
+    }
+
+    /// `AsyncStream.Iterator.next()` is `mutating`, which can't be called from
+    /// inside a concurrent task. Box it; only one `next()` is in flight at once.
+    private final class StreamIteratorBox: @unchecked Sendable {
+        private var iterator: AsyncStream<String>.Iterator
+        init(_ iterator: AsyncStream<String>.Iterator) { self.iterator = iterator }
+        // Only one `next()` is in flight at a time; no locking needed. No
+        // `NSLock` across `await` (unavailable in async contexts in Swift 6).
+        func next() async -> String? {
+            await iterator.next()
+        }
+    }
+
+    /// Race `iterator.next()` against a sleep so a silent stream can't hang.
+    private static func nextChunkBounded(
+        _ iterator: StreamIteratorBox, timeout: Duration
+    ) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask { await iterator.next() }
+            group.addTask { try? await Task.sleep(for: timeout); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 
