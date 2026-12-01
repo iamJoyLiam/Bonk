@@ -97,8 +97,8 @@ final class PlanProviderResolver: LLMProviderResolving {
 
 /// A host key store that remembers nothing. Nothing connects in these tests.
 struct ParityHostKeyStore: SSHHostKeyStore {
-    func knownFingerprint(for host: String, port: UInt16) async -> SSHHostFingerprint? { nil }
-    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async {}
+    func knownFingerprint(for host: String, port: UInt16) async throws -> SSHHostFingerprint? { nil }
+    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async throws {}
 }
 
 @Suite("Agent permission parity")

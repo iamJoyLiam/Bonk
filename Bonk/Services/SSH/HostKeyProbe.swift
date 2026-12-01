@@ -33,8 +33,23 @@
 
 import Foundation
 
+/// The probe surface trust decisions depend on.
+///
+/// A protocol rather than the concrete `HostKeyProbe` so a test can supply a
+/// probe whose outcome it controls. Without this, the only way to observe the
+/// resolver's decision is to stand up a real SSH server, and the production
+/// wiring — the part that matters — stays untested.
+public protocol HostKeyProbing: Sendable {
+    func probe(
+        host: String,
+        port: UInt16,
+        candidate: HostKeyRecord,
+        timeout: Duration
+    ) async -> ProbeOutcome
+}
+
 /// Performs a credential-free host-key probe.
-public struct HostKeyProbe: Sendable {
+public struct HostKeyProbe: Sendable, HostKeyProbing {
     /// Bounded so a wedged host cannot hang a connection indefinitely.
     ///
     /// The deadline is enforced by the caller as a hard stop, not by ssh's own

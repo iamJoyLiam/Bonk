@@ -188,7 +188,7 @@ enum SFTPMultiTCPPool {
     ) async throws -> SSHClient {
         let citadelAuth = try mapAuthMethod(config.authMethod, username: config.username)
         let fingerprintBox = NIOLockedValueBox<SSHHostFingerprint?>(nil)
-        let expected = await hostKeyStore.knownFingerprint(for: config.host, port: config.port)
+        let expected = try await hostKeyStore.knownFingerprint(for: config.host, port: config.port)
         let validator = HostKeyValidator(expected: expected) { fingerprint in
             fingerprintBox.withLockedValue { $0 = fingerprint }
         }
@@ -203,13 +203,13 @@ enum SFTPMultiTCPPool {
         )
         // HostKey TOFU
         if let fingerprint = fingerprintBox.withLockedValue({ $0 }) {
-            if let known = await hostKeyStore.knownFingerprint(for: config.host, port: config.port) {
+            if let known = try await hostKeyStore.knownFingerprint(for: config.host, port: config.port) {
                 guard known.hash == fingerprint.hash else {
                     try? await sshClient.close()
                     throw SSHServiceError.hostKeyMismatch(expected: known.hash, received: fingerprint.hash)
                 }
             } else {
-                await hostKeyStore.saveFingerprint(fingerprint, for: config.host, port: config.port)
+                try await hostKeyStore.saveFingerprint(fingerprint, for: config.host, port: config.port)
             }
         }
         return sshClient

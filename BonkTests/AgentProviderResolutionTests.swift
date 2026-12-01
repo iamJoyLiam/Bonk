@@ -125,8 +125,8 @@ final class CountingProviderResolver: LLMProviderResolving {
 /// A host key store that remembers nothing. The agent path never connects
 /// in these tests — the model is asked a question it answers without tools.
 struct NullHostKeyStore: SSHHostKeyStore {
-    func knownFingerprint(for host: String, port: UInt16) async -> SSHHostFingerprint? { nil }
-    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async {}
+    func knownFingerprint(for host: String, port: UInt16) async throws -> SSHHostFingerprint? { nil }
+    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async throws {}
 }
 
 @Suite("Agent provider resolution")

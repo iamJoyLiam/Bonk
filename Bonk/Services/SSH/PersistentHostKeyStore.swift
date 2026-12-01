@@ -2,54 +2,67 @@
 //  PersistentHostKeyStore.swift
 //  Bonk
 //
-//  UserDefaults-backed host key fingerprint store.
-//  Fingerprints persist across app launches (TOFU once, trust forever).
+//  The native/SFTP view of the one canonical trust store.
+//
+//  This used to be an independent `UserDefaults` map (`com.bonk.hostKeys`).
+//  Having two live authorities meant a pin changed in one place stayed stale in
+//  the other — the exact shape of the host-key mismatch that prompted this
+//  change. It is now a facade: every transport reads and writes the same
+//  `CanonicalHostKeyStore` the OpenSSH resolver uses.
+//
+//  The legacy `UserDefaults` map is still read at launch by
+//  `HostKeyTrustMigration` and imported into the canonical store. The only
+//  remaining write to it is an explicit user "forget", so migration cannot
+//  resurrect a pin the user deliberately removed.
 //
 
 import Foundation
 
 struct PersistentHostKeyStore: SSHHostKeyStore {
-    private static let key = "com.bonk.hostKeys"
-    private let storage = LockedStorage()
+    /// `nil` only when the canonical store could not be opened at all. A store
+    /// that cannot be opened is not an empty store, so it never becomes a
+    /// first-contact TOFU — it refuses the connection instead.
+    private let canonical: CanonicalHostKeyStore?
 
     init() {
-        load()
+        canonical = try? CanonicalHostKeyStore(
+            fileURL: CanonicalHostKeyStore.defaultFileURL()
+        )
     }
 
-    func knownFingerprint(for host: String, port: UInt16) async -> SSHHostFingerprint? {
-        storage.fingerprints[key(host, port)]
+    /// An injectable initializer for tests that must never reach the user's
+    /// production trust store.
+    init(canonical: CanonicalHostKeyStore) {
+        self.canonical = canonical
     }
 
-    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async {
-        storage.fingerprints[key(host, port)] = fingerprint
-        save()
+    func knownFingerprint(for host: String, port: UInt16) async throws -> SSHHostFingerprint? {
+        guard let canonical else { throw SSHHostKeyStoreError.unavailable }
+        switch try canonical.lookup(host: host, port: port) {
+        case .absent:
+            return nil
+        case let .legacyFingerprintOnly(fingerprint):
+            return fingerprint
+        case let .complete(record):
+            return record.fingerprint
+        case let .invalidOrCorrupt(reason):
+            throw SSHHostKeyStoreError.corruptRecord(reason: reason)
+        }
+    }
+
+    func saveFingerprint(
+        _ fingerprint: SSHHostFingerprint,
+        for host: String,
+        port: UInt16
+    ) async throws {
+        guard let canonical else { throw SSHHostKeyStoreError.unavailable }
+        // A native first contact learns only a digest; the OpenSSH resolver
+        // upgrades it to a full record with the real key material on first use,
+        // and refuses to do so if the key no longer matches this pin.
+        try canonical.importLegacyFingerprints([key(host, port): fingerprint])
     }
 
     private func key(_ host: String, _ port: UInt16) -> String {
-        "\(host):\(port)"
-    }
-
-    private func load() {
-        guard let data = UserDefaults.standard.data(forKey: Self.key),
-              let map = try? JSONDecoder().decode([String: SSHHostFingerprint].self, from: data) else
-        {
-            return
-        }
-        storage.fingerprints = map
-    }
-
-    private func save() {
-        guard let data = try? JSONEncoder().encode(storage.fingerprints) else { return }
-        UserDefaults.standard.set(data, forKey: Self.key)
-    }
-}
-
-private final class LockedStorage: @unchecked Sendable {
-    var fingerprints: [String: SSHHostFingerprint] = [:]
-    private let lock = NSLock()
-
-    subscript(key: String) -> SSHHostFingerprint? {
-        get { lock.lock(); defer { lock.unlock() }; return fingerprints[key] }
-        set { lock.lock(); defer { lock.unlock() }; fingerprints[key] = newValue }
+        "\(host.lowercased()):\(port)"
     }
 }

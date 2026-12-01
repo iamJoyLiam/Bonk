@@ -40,7 +40,8 @@ import Foundation
 /// Resolves the `known_hosts` file for one host.
 public struct OpenSSHKnownHostsResolver: Sendable {
     private let store: CanonicalHostKeyStore
-    private let probe: HostKeyProbe
+    private let probe: any HostKeyProbing
+    private let candidateSource: any HostKeyCandidateSource
     /// `FileManager` is not `Sendable`; used only for path-level operations and
     /// never re-pointed after construction.
     private nonisolated(unsafe) let fileManager: FileManager
@@ -76,11 +77,13 @@ public struct OpenSSHKnownHostsResolver: Sendable {
     ///   OpenSSH decision without a canonical record.
     public init(
         store: CanonicalHostKeyStore,
-        probe: HostKeyProbe = HostKeyProbe(),
+        probe: any HostKeyProbing = HostKeyProbe(),
+        candidateSource: any HostKeyCandidateSource = SSHKeyscanHostKeyCandidateSource(),
         fileManager: FileManager = .default
     ) {
         self.store = store
         self.probe = probe
+        self.candidateSource = candidateSource
         self.fileManager = fileManager
     }
 
@@ -245,28 +248,56 @@ public struct OpenSSHKnownHostsResolver: Sendable {
         }
     }
 
-    /// Run the credential-free probe and return the key the server presented.
+    /// Obtain a key and prove it with a credential-free handshake before it can
+    /// authorise any trust write.
     ///
-    /// The probe needs a candidate to test against, and for a first contact there
-    /// is none. So this asks ssh-keyscan for the key first — unauthenticated, and
-    /// never trusted on its own — and hands it to the probe as the thing to verify.
-    /// That is the whole reason the probe exists: an active MITM controls what
-    /// ssh-keyscan returns, so the candidate is only meaningful once a real
-    /// handshake has confirmed it.
+    /// ssh-keyscan is **not** evidence. An active MITM controls what it returns,
+    /// so the scanned blob is only a candidate. The candidate is written to an
+    /// isolated `known_hosts` and offered to the server by `HostKeyProbe`; only a
+    /// positive match from that handshake may become a stored record. A rejected
+    /// or inconclusive probe fails closed here, before `migrateLegacyPin` or
+    /// `establishFirstTrust` can write anything.
     private func probeKey(host: String, port: UInt16) async throws -> Data {
-        let scanned = await sshKeyscan(host: host, port: port)
-        guard let key = scanned else {
+        guard let key = await candidateSource.candidateKey(host: host, port: port),
+              let parsed = HostKeyBlob.parse(key)
+        else {
             throw RendererError.probeFailed
         }
-        return key
+        let candidate = HostKeyRecord(
+            fingerprint: parsed.fingerprint,
+            keyType: parsed.keyType,
+            keyBlob: key,
+            capability: .nativeAndOpenSSH
+        )
+
+        switch await probe.probe(
+            host: host, port: port, candidate: candidate,
+            timeout: HostKeyProbe.defaultTimeout
+        ) {
+        case .keyAcceptedAuthenticationRefused:
+            return key
+        case .keyRejected:
+            throw ResolverError.probeRejected(presented: parsed.fingerprint)
+        case .inconclusive:
+            throw ResolverError.probeInconclusive
+        }
     }
 
-    /// Ask ssh-keyscan for the host's key material.
-    ///
-    /// Returns `nil` rather than throwing: a host that does not answer is a
-    /// transport failure, and the caller decides what that means for the
-    /// connection. Nothing here is trusted — the result is only a candidate.
-    private func sshKeyscan(host: String, port: UInt16) async -> Data? {
+}
+
+/// Supplies a *candidate* host key, never a trusted one.
+///
+/// Injectable so a test can drive the resolver's real decision chain with a
+/// chosen blob instead of standing up a network server.
+public protocol HostKeyCandidateSource: Sendable {
+    func candidateKey(host: String, port: UInt16) async -> Data?
+}
+
+/// The production candidate source: an unauthenticated `ssh-keyscan`.
+public struct SSHKeyscanHostKeyCandidateSource: Sendable, HostKeyCandidateSource {
+    public init() {}
+
+    public func candidateKey(host: String, port: UInt16) async -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keyscan")
         process.arguments = ["-T", "10", "-t", "ed25519,ecdsa,rsa", "-p", String(port), host]
@@ -346,6 +377,8 @@ public struct ResolvedKnownHostsFile: Sendable {
 public enum ResolverError: Error, LocalizedError, Equatable {
     case overrideMissing(String)
     case legacyPinMismatch(expected: SSHHostFingerprint, presented: SSHHostFingerprint)
+    case probeRejected(presented: SSHHostFingerprint)
+    case probeInconclusive
     case backfillConflict
     case concurrentConflict
 
@@ -358,6 +391,10 @@ public enum ResolverError: Error, LocalizedError, Equatable {
             the host's key no longer matches the pinned fingerprint. Refusing to \
             migrate. pinned: \(expected.hash) presented: \(presented.hash)
             """
+        case let .probeRejected(presented):
+            return "the credential-free probe presented an unrecognised key: \(presented.hash)"
+        case .probeInconclusive:
+            return "the credential-free probe could not prove the host's key; refusing to trust it"
         case .backfillConflict:
             return "the legacy pin could not be completed; the store holds a different key"
         case .concurrentConflict:

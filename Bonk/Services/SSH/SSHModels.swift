@@ -196,9 +196,27 @@ public struct SSHHostFingerprint: Sendable, Hashable, Codable {
 
 // MARK: - Host Key Store Protocol
 
+/// The native/SFTP view of host-key trust.
+///
+/// Both operations throw deliberately. "The store could not be read" and "there
+/// is no pin for this host" are different facts; collapsing them into a `nil`
+/// pin turns a broken store into a first-contact TOFU, which would accept the
+/// key of whoever answered. Every implementation must fail closed.
 public protocol SSHHostKeyStore: Sendable {
-    func knownFingerprint(for host: String, port: UInt16) async -> SSHHostFingerprint?
-    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async
+    func knownFingerprint(for host: String, port: UInt16) async throws -> SSHHostFingerprint?
+    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async throws
+}
+
+public enum SSHHostKeyStoreError: Error, LocalizedError, Equatable {
+    case unavailable
+    case corruptRecord(reason: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "the host-key trust store could not be opened"
+        case let .corruptRecord(reason): "the stored host-key record is corrupt: \(reason)"
+        }
+    }
 }
 
 // MARK: - Errors

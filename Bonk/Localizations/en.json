@@ -808,5 +808,10 @@
   "ai_allowed_commands": "Allowed commands",
   "ai_allowed_commands_desc": "Commands you said need not be asked about again. Each one is granted on one host only — it does not apply to any other machine.",
   "ai_no_allowed_commands": "No commands are exempt from confirmation.",
-  "ai_unknown_host": "Unknown host"
+  "ai_unknown_host": "Unknown host",
+  "host_keys": "Host Keys",
+  "host_keys_description": "Keys learned on first connection. Forget a host if its key changed on purpose — the next connection will learn the new key, so verify the new fingerprint out of band first.",
+  "host_keys_empty": "No host keys have been learned yet.",
+  "host_keys_forget": "Forget",
+  "host_keys_confirm": "Forget this host key? The next connection will trust whatever key that host presents."
 }

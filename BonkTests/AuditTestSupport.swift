@@ -58,11 +58,11 @@ actor PinnedHostKeyStore: SSHHostKeyStore {
         self.pinned = pinned
     }
 
-    func knownFingerprint(for host: String, port: UInt16) async -> SSHHostFingerprint? {
+    func knownFingerprint(for host: String, port: UInt16) async throws -> SSHHostFingerprint? {
         pinned
     }
 
-    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async {
+    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async throws {
         saved["\(host):\(port)"] = fingerprint
     }
 

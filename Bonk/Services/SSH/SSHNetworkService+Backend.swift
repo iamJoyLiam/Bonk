@@ -48,7 +48,7 @@ extension SSHNetworkService {
 
         Log.ssh.info("Fingerprint for \(host):\(port): \(fingerprint.hash)")
 
-        if let known = await store.knownFingerprint(for: host, port: port) {
+        if let known = try await store.knownFingerprint(for: host, port: port) {
             Log.ssh.info("Known fingerprint: \(known.hash)")
             guard known.hash == fingerprint.hash else {
                 throw SSHServiceError.hostKeyMismatch(
@@ -58,7 +58,7 @@ extension SSHNetworkService {
             }
         } else {
             Log.ssh.info("First connection, saving fingerprint")
-            await store.saveFingerprint(fingerprint, for: host, port: port)
+            try await store.saveFingerprint(fingerprint, for: host, port: port)
         }
     }
 

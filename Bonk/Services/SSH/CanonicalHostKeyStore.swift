@@ -366,6 +366,51 @@ public final class CanonicalHostKeyStore: @unchecked Sendable {
         }
     }
 
+    /// Every host with an established pin, for the settings UI.
+    ///
+    /// A full record and a legacy pin for the same host are collapsed into one
+    /// entry, with the complete record taking precedence. Corrupt records are
+    /// skipped rather than shown as trusted — they are not trust.
+    public func allTrustedHosts() throws -> [HostKeyTrustEntry] {
+        try locked {
+            let stored = try readUnlocked()
+            var entries: [String: HostKeyTrustEntry] = [:]
+            for (key, record) in stored.records where HostKeyBlob.validate(record) == nil {
+                if let entry = Self.entry(key: key, fingerprint: record.fingerprint) {
+                    entries[key] = entry
+                }
+            }
+            for (key, fingerprint) in stored.legacyFingerprints where entries[key] == nil {
+                if let entry = Self.entry(key: key, fingerprint: fingerprint) {
+                    entries[key] = entry
+                }
+            }
+            return entries.values.sorted { $0.host < $1.host }
+        }
+    }
+
+    /// Forget one host entirely: its full record and any legacy pin.
+    ///
+    /// This is the user's explicit "this key changed on purpose, re-learn it on
+    /// next connect" recovery. It is deliberately not available on the automatic
+    /// connection path — forgetting must be a decision, never a fallback.
+    public func forget(host: String, port: UInt16) throws {
+        try locked {
+            var stored = try readUnlocked()
+            let key = Self.key(host, port)
+            guard stored.records[key] != nil || stored.legacyFingerprints[key] != nil else { return }
+            stored.records[key] = nil
+            stored.legacyFingerprints[key] = nil
+            try commitUnlocked(stored)
+        }
+    }
+
+    private static func entry(key: String, fingerprint: SSHHostFingerprint) -> HostKeyTrustEntry? {
+        let parts = key.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let port = UInt16(parts[1]), !parts[0].isEmpty else { return nil }
+        return HostKeyTrustEntry(host: String(parts[0]), port: port, fingerprint: fingerprint)
+    }
+
     // MARK: - Durable IO
 
     private func readUnlocked() throws -> CanonicalHostKeyFile {

@@ -873,4 +873,11 @@ enum LKey: String, CaseIterable {
     case sshPtyError = "ssh_pty_error"
     case sshPtyAdviceExhausted = "ssh_pty_advice_exhausted"
     case sshPtyAdviceRetry = "ssh_pty_advice_retry"
+
+    // Host-key trust recovery
+    case hostKeys = "host_keys"
+    case hostKeysDescription = "host_keys_description"
+    case hostKeysEmpty = "host_keys_empty"
+    case hostKeysForget = "host_keys_forget"
+    case hostKeysConfirm = "host_keys_confirm"
 }

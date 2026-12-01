@@ -808,5 +808,10 @@
   "ai_allowed_commands": "已授权命令",
   "ai_allowed_commands_desc": "你说过不必再问的命令。每一条只对那台主机生效，对其他机器无效。",
   "ai_no_allowed_commands": "没有免于确认的命令。",
-  "ai_unknown_host": "未知主机"
+  "ai_unknown_host": "未知主机",
+  "host_keys": "主机密钥",
+  "host_keys_description": "首次连接时记录的主机密钥。如果某台主机的密钥确实更换过，可以在此忘记它——下次连接会重新记录新密钥，请先通过其他途径核对新指纹。",
+  "host_keys_empty": "还没有记录任何主机密钥。",
+  "host_keys_forget": "忘记",
+  "host_keys_confirm": "忘记该主机密钥？下次连接将信任该主机提供的任意密钥。"
 }

@@ -59,6 +59,21 @@ public struct HostKeyRecord: Codable, Sendable, Equatable {
     }
 }
 
+/// One host's current pin, for user-facing trust management.
+public struct HostKeyTrustEntry: Sendable, Equatable, Identifiable {
+    public let host: String
+    public let port: UInt16
+    public let fingerprint: SSHHostFingerprint
+
+    public init(host: String, port: UInt16, fingerprint: SSHHostFingerprint) {
+        self.host = host
+        self.port = port
+        self.fingerprint = fingerprint
+    }
+
+    public var id: String { "\(host):\(port)" }
+}
+
 /// What a lookup found. Four states, not a nullable fingerprint.
 ///
 /// The distinction that matters is `legacyFingerprintOnly` versus `absent`: a

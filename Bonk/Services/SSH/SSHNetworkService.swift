@@ -406,7 +406,7 @@ public actor SSHNetworkService {
         // Snapshot the known fingerprint BEFORE connect so the trust
         // decision happens inside the handshake callback, pre-auth.
         // Mismatch aborts before any credential is transmitted.
-        let expected = await hostKeyStore.knownFingerprint(for: config.host, port: config.port)
+        let expected = try await hostKeyStore.knownFingerprint(for: config.host, port: config.port)
         let validator = HostKeyValidator(expected: expected) { fingerprint in
             fingerprintBox.withLockedValue { $0 = fingerprint }
         }

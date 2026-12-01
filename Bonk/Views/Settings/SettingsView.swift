@@ -42,6 +42,10 @@ struct SettingsView: View {
                 .tabItem { Label(i18n.t(.exportHosts), systemImage: "square.and.arrow.up") }
                 .tag("export")
 
+            HostKeySettingsView()
+                .tabItem { Label(i18n.t(.hostKeys), systemImage: "key") }
+                .tag("host_keys")
+
             LogPatternSettingsView()
                 .tabItem { Label(i18n.t(.logColors), systemImage: "paintbrush.pointed") }
                 .tag("log")

@@ -81,6 +81,24 @@ public struct UserDefaultsLegacyHostKeySource: LegacyHostKeySource {
         }
         return map
     }
+
+    /// Remove one host from the legacy source.
+    ///
+    /// Launch-time migration is additive and runs every launch. Without this, a
+    /// host the user explicitly forgot would be imported straight back from the
+    /// legacy map on the next start — a "forget" that silently undoes itself.
+    /// Only the named host is removed; every other legacy pin is untouched.
+    public func forget(host: String, port: UInt16) {
+        guard let data = defaults.data(forKey: Self.defaultsKey),
+              var map = try? JSONDecoder().decode([String: SSHHostFingerprint].self, from: data)
+        else {
+            return
+        }
+        map.removeValue(forKey: "\(host):\(port)")
+        map.removeValue(forKey: "\(host.lowercased()):\(port)")
+        guard let encoded = try? JSONEncoder().encode(map) else { return }
+        defaults.set(encoded, forKey: Self.defaultsKey)
+    }
 }
 
 /// One host's migration outcome.

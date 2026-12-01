@@ -16,10 +16,10 @@ import Foundation
 /// Accept-all host key store, test-only.
 private actor AcceptAllHostKeyStore: SSHHostKeyStore {
     private var saved: [String: SSHHostFingerprint] = [:]
-    func knownFingerprint(for host: String, port: UInt16) async -> SSHHostFingerprint? {
+    func knownFingerprint(for host: String, port: UInt16) async throws -> SSHHostFingerprint? {
         saved["\(host):\(port)"]
     }
-    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async {
+    func saveFingerprint(_ fingerprint: SSHHostFingerprint, for host: String, port: UInt16) async throws {
         saved["\(host):\(port)"] = fingerprint
     }
 }
@@ -418,10 +418,10 @@ final class SFTPMatrixLocalTests: XCTestCase {
         let probeStore = AcceptAllHostKeyStore()
         let probePool = try await SFTPMultiTCPPool.makePool(config: cfg, hostKeyStore: probeStore, count: 1)
         for handle in probePool { await handle.close() }
-        guard let realFP = await probeStore.knownFingerprint(for: "127.0.0.1", port: 2222) else {
+        guard let realFP = try await probeStore.knownFingerprint(for: "127.0.0.1", port: 2222) else {
             XCTFail("no fingerprint captured"); return
         }
-        await Self.store.saveFingerprint(
+        try await Self.store.saveFingerprint(
             SSHHostFingerprint(hash: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             for: "127.0.0.1", port: 2222
         )
@@ -453,10 +453,10 @@ final class SFTPMatrixLocalTests: XCTestCase {
             await service.disconnect()
             await ssh.disconnect()
         } catch {
-            await Self.store.saveFingerprint(realFP, for: "127.0.0.1", port: 2222)
+            try await Self.store.saveFingerprint(realFP, for: "127.0.0.1", port: 2222)
             throw error
         }
-        await Self.store.saveFingerprint(realFP, for: "127.0.0.1", port: 2222)
+        try await Self.store.saveFingerprint(realFP, for: "127.0.0.1", port: 2222)
     }
 
     /// Commit-3 gate: planner decisions really execute mc2/mc4 pools
