@@ -745,6 +745,9 @@ final class SFTPService {
 
     /// Cancel a specific transfer.
     func cancelTransfer(_ transferID: UUID) {
+        // Really stop it: cancel the in-flight Task (propagates `Task.isCancelled`
+        // to pooled shards), and still record the cancellation + clean up `.part`.
+        transferTasks[transferID]?.cancel()
         if let idx = transfers.firstIndex(where: { $0.id == transferID }) {
             updateTransfer(transferID) { t in t.isCancelled = true }
             // Removal was only ever scheduled on the success and error paths, so a
@@ -766,6 +769,9 @@ final class SFTPService {
     /// Upload a local file to the remote path. Returns an AsyncStream of progress (0.0 - 1.0).
     func upload(_ localURL: URL, to remotePath: String? = nil) -> AsyncThrowingStream<Double, Error> {
         AsyncThrowingStream { continuation in
+            // transferID is created here so `cancelTransfer(transferID)` can
+            // cancel this exact task; it is the same id appended to `transfers`.
+            let transferID = UUID()
             // The transfer runs in an unstructured Task, so consumer-side
             // cancellation (closing the SFTP window or dropping a file view)
             // used to leave the upload writing chunks forever. Termination is
@@ -773,20 +779,35 @@ final class SFTPService {
             let task = Task { [weak self] in
                 guard let self else { continuation.finish(); return }
                 do {
-                    try await performUpload(localURL, to: remotePath, continuation: continuation)
+                    try await performUpload(localURL, to: remotePath, transferID: transferID, continuation: continuation)
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
                 }
+                await self.clearTransferTask(transferID)
             }
+            let storedTask = task
+            Task { @MainActor [weak self] in self?.setTransferTask(storedTask, for: transferID) }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// `transferID` → in-flight `Task`, so `cancelTransfer` can really cancel.
+    private var transferTasks: [UUID: Task<Void, Never>] = [:]
+
+    private func setTransferTask(_ task: Task<Void, Never>, for id: UUID) {
+        transferTasks[id] = task
+    }
+
+    private func clearTransferTask(_ id: UUID) {
+        transferTasks[id] = nil
     }
 
     /// Internal upload implementation.
     private func performUpload(
         _ localURL: URL,
         to remotePath: String?,
+        transferID: UUID,
         continuation: AsyncThrowingStream<Double, Error>.Continuation
     ) async throws {
         // Unified — single channel seam
@@ -795,7 +816,6 @@ final class SFTPService {
             let filename = localURL.lastPathComponent
             let attrs = try? FileManager.default.attributesOfItem(atPath: localURL.path)
             let total = (attrs?[.size] as? UInt64) ?? 0
-            let transferID = UUID()
             transfers.append(SFTPTransfer(id: transferID, filename: filename, direction: .upload, totalBytes: total, transferredBytes: 0, isComplete: false, error: nil))
             // A transport fallback restarts at byte zero. Keep the displayed
             // progress monotonic so a retry never looks like a new failure.
@@ -1109,12 +1129,20 @@ extension RemoteHandleCloser where H == SFTPFileHandle {
 /// thread — sequential 32KB writes are orders of magnitude faster than the
 /// network and never become the bottleneck.
 enum SFTPTransferEngine {
+    /// Bound on a single Citadel read/write, which has no timeout of its own.
+    nonisolated static let sftpOperationTimeout: Duration = .seconds(60)
+
     nonisolated static func readChunk(
         _ file: SendableSFTPFile,
         offset: UInt64,
         length: UInt32
     ) async throws -> (UInt64, Data) {
-        let data = try await file.file.read(from: offset, length: length)
+        // Citadel SFTP has no per-op timeout; a wedged server would hang the
+        // transfer forever. Bound each read. Closing the channel on timeout is
+        // the caller's responsibility (Citadel is not cancellation-cooperative).
+        let data = try await withThrowingTimeout(of: Self.sftpOperationTimeout) {
+            try await file.file.read(from: offset, length: length)
+        }
         return (offset, Data(buffer: data))
     }
 
@@ -1128,7 +1156,10 @@ enum SFTPTransferEngine {
         data.withUnsafeBytes { ptr in
             buffer.writeBytes(ptr)
         }
-        try await file.file.write(buffer, at: offset)
+        let outgoing = buffer
+        try await withThrowingTimeout(of: Self.sftpOperationTimeout) {
+            try await file.file.write(outgoing, at: offset)
+        }
         return data.count
     }
 
@@ -1140,7 +1171,10 @@ enum SFTPTransferEngine {
         // True zero-copy: buffer already from pread, no Data intermediate
         var buf = buffer
         let count = buf.readableBytes
-        try await file.file.write(buf, at: offset)
+        let outgoing = buf
+        try await withThrowingTimeout(of: Self.sftpOperationTimeout) {
+            try await file.file.write(outgoing, at: offset)
+        }
         return count
     }
 }

@@ -347,9 +347,10 @@ enum SFTPParallelTransferEngine {
                 // SFTP short read handling: only empty means EOF; short < chunkSize at non-EOF is server limit, not EOF
                 // Continue until we have read up to range.upperBound
                 if data.isEmpty {
-                    if readOffset >= range.upperBound - UInt64(chunkSize) || readOffset + UInt64(data.count) >= range.upperBound {
-                        readDone = true
-                    }
+                    // Guard subtraction: range smaller than one chunk would trap.
+                    if readOffset >= range.upperBound
+                        || (range.upperBound >= UInt64(chunkSize) && readOffset >= range.upperBound - UInt64(chunkSize))
+                        || readOffset >= range.upperBound { readDone = true }
                     continue
                 }
                 // Handle partial chunk (server returned less than requested but not EOF): re-queue gap

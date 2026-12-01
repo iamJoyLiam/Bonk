@@ -466,18 +466,20 @@ final class OpenSSHBackend: @unchecked Sendable {
         let responder = makeAuthResponder(process: process, allowInteractivePrompt: true)
         session.startProcess(fileDescriptor: process.masterFD, onExit: {}, onOutput: responder.observe)
 
-        var output = ""
+        // Bound the accumulated output: a chatty or flooding remote can't grow
+        // memory without limit; the tail is enough for error extraction.
+        var output = BoundedTextTail(limit: Self.diagnosticTailLimit)
         for await chunk in rawStream { output.append(chunk) }
-        let status = await process.waitForExit()
+        let status = try await withThrowingTimeout(of: .seconds(30)) { await process.waitForExit() }
         session.close()
         guard status == 0 else {
-            let detail = Self.cleanCommandOutput(output)
+            let detail = Self.cleanCommandOutput(output.value)
             throw SSHServiceError.connectionFailed(
                 detail.isEmpty ? "OpenSSH command exited with status \(status)." :
                     (SSHErrorMessageParser.explain(detail, host: config.host, jumpHost: config.jumpHost?.host) ?? detail)
             )
         }
-        return Self.cleanCommandOutput(output)
+        return Self.cleanCommandOutput(output.value)
     }
 
     // MARK: - SFTP
@@ -641,7 +643,9 @@ final class OpenSSHBackend: @unchecked Sendable {
             }
             try? process.write(Data("quit\n".utf8))
             while let chunk = await streamIterator.next() { output.append(chunk) }
-            let status = await process.waitForExit()
+            // `sftp` can wedge after `quit`; bound the wait and fail rather than
+            // hang. Stall + readiness deadlines don't cover this tail.
+            let status = try await withThrowingTimeout(of: .seconds(30)) { await process.waitForExit() }
             session.close(); process.close(); registerProcess?(nil)
             guard status == 0 else {
                 let detail = Self.cleanCommandOutput(output.value)
@@ -662,9 +666,22 @@ final class OpenSSHBackend: @unchecked Sendable {
     }
 
     private static func sftpOutputContainsError(_ text: String) -> Bool {
-        let patterns = ["couldn't", "permission denied", "denied", "no such file", "not found", "failure", "lost connection", "connection closed", "is a directory", "can't open", "unable to", "invalid flag", "unknown command", "bad path"]
-        let lower = text.lowercased()
-        return patterns.contains { lower.contains($0) }
+        // sftp-server reports errors on their own line, at line start. A plain
+        // `contains` over the whole chunk also matches echoed commands and
+        // filenames (e.g. a file literally named "not found"), turning a
+        // successful `put` into a spurious failure.
+        let errorPrefixes = [
+            "couldn't", "can't", "can not", "no such file", "not found", "failure",
+            "permission denied", "denied", "lost connection", "connection closed",
+            "is a directory", "unable to", "invalid flag", "unknown command", "bad path",
+        ]
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.replacingOccurrences(of: "\r", with: "")
+                .trimmingCharacters(in: .whitespaces).lowercased()
+            guard !line.isEmpty, !line.hasPrefix("sftp>") else { continue }
+            if errorPrefixes.contains(where: { line.hasPrefix($0) }) { return true }
+        }
+        return false
     }
 
     func makeSFTPClient() -> OpenSSHSFTPClient { OpenSSHSFTPClient(backend: self) }

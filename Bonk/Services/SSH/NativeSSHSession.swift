@@ -480,7 +480,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
 
     private func singleStreamUpload(localURL: URL, total: UInt64, remoteFile: SendableSFTPFile, onProgress: @Sendable @escaping (Double) -> Void) async throws {
         let reader = try SFTPTransferActor(url: localURL)
-        defer { let row = reader; Task { [row] in await row.close() } }
+        defer { await reader.close() }
         let chunkSize = SFTPParallelStrategy.chunkSize(for: total)
         let pipelineDepth: Int = SFTPParallelStrategy.pipelinePerShard(shards: 1, totalBytes: total)
         var offset: UInt64 = 0
@@ -619,12 +619,25 @@ private final class CitadelSFTPChannel: SFTPChannel {
                 }
                 guard let (readOffset, data) = try await group.next() else { break }
                 inFlight -= 1
-                if data.isEmpty || data.count < Int(chunkSize) {
-                    readDone = true
+                if data.isEmpty {
+                    // EOF (not short read). Guard the subtraction against small totals.
+                    if readOffset >= total
+                        || (total >= UInt64(chunkSize) && readOffset >= total - UInt64(chunkSize)) { readDone = true }
+                    continue
                 }
-                if !data.isEmpty {
-                    pending[readOffset] = data
+                if data.count < Int(chunkSize), readOffset + UInt64(data.count) < total {
+                    // Short read, not EOF: re-queue the gap so in-order write
+                    // does not stall / truncate on servers that short-read.
+                    let gapStart = readOffset + UInt64(data.count)
+                    let gapLen = UInt32(min(UInt64(chunkSize) - UInt64(data.count), total - gapStart))
+                    let gapOff = gapStart
+                    inFlight += 1
+                    group.addTask {
+                        try await SFTPTransferEngine.readChunk(remoteFile, offset: gapOff, length: gapLen)
+                    }
                 }
+                pending[readOffset] = data
+                if readOffset + UInt64(data.count) >= total { readDone = true }
                 while let bytes = pending.removeValue(forKey: nextWriteOffset) {
                     let bookmark = bytes
                     try handle.write(contentsOf: bookmark)
@@ -649,7 +662,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
     // MARK: - Resume helpers
     private func resumeSingleStreamUpload(localURL: URL, total: UInt64, resumeOffset: UInt64, remoteFile: SendableSFTPFile, onProgress: @Sendable @escaping (Double) -> Void) async throws {
         let reader = try SFTPTransferActor(url: localURL)
-        defer { let row = reader; Task { [row] in await row.close() } }
+        defer { await reader.close() }
         let chunkSize = SFTPParallelStrategy.chunkSize(for: total - resumeOffset)
         let pipelineDepth = SFTPParallelStrategy.pipelinePerShard(shards: 1, totalBytes: total - resumeOffset)
         var offset = resumeOffset
