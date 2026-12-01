@@ -14,9 +14,6 @@ final class SessionManager {
 
     var lastError: String?
     var showError = false
-    /// Serial connection that just succeeded and is waiting for the user to
-    /// decide whether to save it to the sidebar.
-    var pendingSerialSave: SerialPortConfig?
     /// Currently dragging tab ID (memory state for drag-and-drop).
     var draggingTabID: UUID?
     /// Target tab ID when dragging over a tab (for showing indicator).
@@ -190,7 +187,7 @@ final class SessionManager {
         tab.session = sessionStore.session(for: tab)
         syncBroadcastTargets()
 
-        let task = Task { await connectSerialTab(tab, promptSave: true) }
+        let task = Task { await connectSerialTab(tab) }
         connectTasks[tab.id] = task
     }
 
@@ -828,7 +825,7 @@ final class SessionManager {
 
     // MARK: - Serial Connection
 
-    private func connectSerialTab(_ tab: TerminalTab, promptSave: Bool = false) async {
+    private func connectSerialTab(_ tab: TerminalTab) async {
         guard let config = tab.serialConfig else { return }
         guard !sessionStore.isConnecting(tab.id) else { return }
         sessionStore.markConnecting(tab.id)
@@ -871,9 +868,6 @@ final class SessionManager {
                 userInfo: ["tabID": tab.id]
             )
             Log.session.info("[SERIAL] Connected to \(config.path)")
-            if promptSave {
-                pendingSerialSave = config
-            }
         } catch {
             guard tabs.contains(where: { $0.id == tab.id }) else { return }
             session.connectionState = .disconnected

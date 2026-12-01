@@ -243,12 +243,6 @@
                     }
                     .environment(i18n)
                 }
-                .sheet(item: sessions.pendingSerialSave) { config in
-                    NavigationStack {
-                        SerialPortSaveSheet(config: config)
-                            .environment(i18n)
-                    }
-                }
                 .sheet(isPresented: workspaceBinding.isPortForwardingPresented) {
                     PortForwardView(
                         isPresented: workspaceBinding.isPortForwardingPresented,
