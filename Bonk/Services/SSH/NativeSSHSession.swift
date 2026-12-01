@@ -85,9 +85,9 @@ final class NativeSSHSession: SSHSession, @unchecked Sendable {
     func openSFTP() async throws -> any SFTPChannel {
         let sftp = try await client.openSFTP()
         if let cfg = pooledConfig, let store = pooledHostKeyStore {
-            return CitadelSFTPChannel(sftp: sftp, pooledConfig: cfg, hostKeyStore: store)
+            return CitadelSFTPChannel(sftp: sftp, client: client, pooledConfig: cfg, hostKeyStore: store)
         }
-        return CitadelSFTPChannel(sftp: sftp)
+        return CitadelSFTPChannel(sftp: sftp, client: client)
     }
 
     func close() async {
@@ -325,12 +325,22 @@ private final class PTYSessionChannelAdapter: SSHPTYChannel, @unchecked Sendable
     func close() async { pty.close() }
 }
 
+/// `SSHClient` is not `Sendable`; the channel needs to close it from a
+/// `@Sendable` cancellation/timeout handler. Single owner, no concurrent mutation.
+private final class SendableSSHClient: @unchecked Sendable {
+    let client: SSHClient
+    init(_ client: SSHClient) { self.client = client }
+    func close() async throws { try await client.close() }
+}
+
 private final class CitadelSFTPChannel: SFTPChannel {
     private let sftp: SFTPClient
+    private let client: SendableSSHClient
     private let pooledConfig: SSHConnectionConfig?
     private let pooledHostKeyStore: (any SSHHostKeyStore)?
-    init(sftp: SFTPClient, pooledConfig: SSHConnectionConfig? = nil, hostKeyStore: (any SSHHostKeyStore)? = nil) {
+    init(sftp: SFTPClient, client: SSHClient, pooledConfig: SSHConnectionConfig? = nil, hostKeyStore: (any SSHHostKeyStore)? = nil) {
         self.sftp = sftp
+        self.client = SendableSSHClient(client)
         self.pooledConfig = pooledConfig
         self.pooledHostKeyStore = hostKeyStore
     }
@@ -376,7 +386,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
     }
 
     func upload(_ localURL: URL, to remotePath: String, operationID: UUID, onProgress: @escaping @Sendable (Double) -> Void) async throws {
-        try await SFTPWatchdog.run(sftp: sftp) {
+        try await SFTPWatchdog.run(sftp: sftp, alsoClose: { [client] in try? await client.close() }) {
             try await self.uploadCore(localURL, to: remotePath, operationID: operationID, onProgress: onProgress)
         }
     }

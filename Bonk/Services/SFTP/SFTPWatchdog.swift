@@ -18,15 +18,20 @@ enum SFTPWatchdog {
     /// each individual read/write; this bounds the whole transfer.
     nonisolated static func run<T: Sendable>(
         sftp: SFTPClient,
+        alsoClose: (@Sendable () async -> Void)? = nil,
         timeout: Duration = .seconds(600),
         operation: @Sendable @escaping () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T?.self) { group in
+        let closeAll: @Sendable () async -> Void = {
+            try? await sftp.close()
+            await alsoClose?()
+        }
+        return try await withThrowingTaskGroup(of: T?.self) { group in
             group.addTask {
                 try await withTaskCancellationHandler {
                     try await operation()
                 } onCancel: {
-                    Task { try? await sftp.close() }
+                    Task { await closeAll() }
                 }
             }
             group.addTask {
@@ -35,7 +40,7 @@ enum SFTPWatchdog {
             }
             defer { group.cancelAll() }
             if let result = try await group.next()! { return result }
-            try? await sftp.close()
+            await closeAll()
             throw SFTPServiceError.operationFailed("SFTP transfer timed out")
         }
     }
