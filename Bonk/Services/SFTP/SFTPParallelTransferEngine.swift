@@ -92,8 +92,8 @@ private final class ProgressMerger: @unchecked Sendable {
     private let lastReported = NIOLockedValueBox<Double>(-1)
     // Throttle: 50ms OR 1% delta (≈20 FPS but never drop visible jumps) — never drop 1.0
     private let lastEmit = NIOLockedValueBox<Date>(.distantPast)
-    private let throttle: TimeInterval = 0.0 // 1:1 — no drop, display interpolates via SwiftUI animation
-    private let delta: Double = 0.0
+    private let throttle: TimeInterval = 0.05 // 50ms; never drop 1.0 (delta unused here; service-layer SFTPProgressThrottler also applies 1%)
+    private let delta: Double = 0.01
 
     init(total: UInt64, onProgress: @Sendable @escaping (Double) -> Void) {
         self.total = total
