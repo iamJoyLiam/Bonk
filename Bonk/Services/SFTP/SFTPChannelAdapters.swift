@@ -165,10 +165,23 @@ final class CitadelSFTPAdapter: SFTPChannel {
             }
         }
         // Replace semantics (mirrors verifyAndMove): servers ignore the
-        // v5 rename-overwrite flag on v3 channels, so remove-then-rename.
-        // The verified temp source is never destroyed by a rename failure.
-        try? await sftp.remove(at: finalPath)
-        try await sftp.rename(at: tempPath, to: finalPath, flags: 0)
+        // v5 rename-overwrite flag on v3 channels. The old ordering
+        // `remove(final); rename` destroyed the original before proving the
+        // rename would succeed; back it up, then restore on failure, and keep
+        // `tempPath` intact. Best-effort atomic form on v3.
+        let backupPath = finalPath + ".bonk.bak"
+        try? await sftp.remove(at: backupPath)
+        let hadFinal = (try? await sftp.getAttributes(at: finalPath)) != nil
+        if hadFinal {
+            try? await sftp.rename(at: finalPath, to: backupPath, flags: 0)
+        }
+        do {
+            try await sftp.rename(at: tempPath, to: finalPath, flags: 0)
+            if hadFinal { try? await sftp.remove(at: backupPath) }
+        } catch {
+            if hadFinal { try? await sftp.rename(at: backupPath, to: finalPath, flags: 0) }
+            throw error
+        }
     }
 
     private func singleStreamUpload(localURL: URL, total: UInt64, remoteFile: SendableSFTPFile, onProgress: @Sendable @escaping (Double) -> Void) async throws {

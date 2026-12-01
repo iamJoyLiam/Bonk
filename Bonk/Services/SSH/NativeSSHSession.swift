@@ -374,6 +374,12 @@ private final class CitadelSFTPChannel: SFTPChannel {
     }
 
     func upload(_ localURL: URL, to remotePath: String, operationID: UUID, onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        try await SFTPWatchdog.run(sftp: sftp) {
+            try await self.uploadCore(localURL, to: remotePath, operationID: operationID, onProgress: onProgress)
+        }
+    }
+
+    private func uploadCore(_ localURL: URL, to remotePath: String, operationID: UUID, onProgress: @escaping @Sendable (Double) -> Void) async throws {
         let attrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
         let total = (attrs[.size] as? UInt64) ?? 0
         // Atomic: upload to .bonk.part, verify, then rename
@@ -470,12 +476,25 @@ private final class CitadelSFTPChannel: SFTPChannel {
             }
         }
         // v3 rename does not replace an existing file; it returns
-        // SSH_FX_FAILURE. The UI then shows that as
-        // "Citadel.SFTPMessage.Status error 1" because Status is a struct.
-        // Remove the destination first. The verified temp file stays if rename
-        // itself fails.
-        try? await sftp.remove(at: finalPath)
-        try await sftp.rename(at: tempPath, to: finalPath, flags: 0)
+        // SSH_FX_FAILURE. The old ordering `remove(final); rename` destroyed
+        // the original before proving the rename would succeed. Back it up,
+        // then restore on failure, and keep `tempPath` intact if anything
+        // fails. Citadel has no `posix-rename@openssh.com`, so this is the
+        // best-effort atomic form on v3.
+        let backupPath = finalPath + ".bonk.bak"
+        try? await sftp.remove(at: backupPath)
+        let hadFinal = (try? await sftp.getAttributes(at: finalPath)) != nil
+        if hadFinal {
+            try? await sftp.rename(at: finalPath, to: backupPath, flags: 0)
+        }
+        do {
+            try await sftp.rename(at: tempPath, to: finalPath, flags: 0)
+            if hadFinal { try? await sftp.remove(at: backupPath) }
+        } catch {
+            // Roll back: put the original back, leave the verified .part.
+            if hadFinal { try? await sftp.rename(at: backupPath, to: finalPath, flags: 0) }
+            throw error
+        }
     }
 
     private func singleStreamUpload(localURL: URL, total: UInt64, remoteFile: SendableSFTPFile, onProgress: @Sendable @escaping (Double) -> Void) async throws {
