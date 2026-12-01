@@ -48,9 +48,14 @@ final class QuakeController {
     /// Whether Quake is currently visible.
     var isVisible: Bool { currentMode == .quake }
 
+    /// Observes `UserDefaults.didChangeNotification`.
+    private var defaultsObserver: NSObjectProtocol?
+
     // MARK: - Initialization
 
-    init(configuration: QuakeConfiguration = .init()) {
+    /// The persisted setting used to be written by Settings but never read:
+    /// every launch fell back to `QuakeConfiguration()` with `enabled = true`.
+    init(configuration: QuakeConfiguration = .load()) {
         self.configuration = configuration
         self.hotkeyService = CarbonHotkeyService()
     }
@@ -87,12 +92,46 @@ final class QuakeController {
 
         setupEscHandler()
 
+        // Two controllers exist in production (main window + Settings). A
+        // toggle in Settings writes to UserDefaults; reload here so this
+        // controller's hotkey and flag do not keep a stale `enabled`.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reloadConfigurationFromDefaults() }
+        }
+
         logger.info("QuakeController setup complete")
+    }
+
+    /// Reload persisted settings, re-arming the hotkey when `enabled` changes.
+    private func reloadConfigurationFromDefaults() {
+        let saved = QuakeConfiguration.load()
+        let enabledChanged = saved.enabled != configuration.enabled
+        let autoHideChanged = saved.autoHideOnFocusLoss != configuration.autoHideOnFocusLoss
+        guard enabledChanged || autoHideChanged else { return }
+
+        configuration = saved
+        focusManager.autoHideOnFocusLoss = saved.autoHideOnFocusLoss
+
+        if enabledChanged {
+            hotkeyService.unregister()
+            if !saved.enabled, currentMode == .quake {
+                transitionTo(.embedded)
+            }
+            setupHotkey()
+        }
     }
 
     // MARK: - Hotkey Setup
 
     private func setupHotkey() {
+        guard configuration.enabled else {
+            logger.info("Quake disabled, not registering hotkey")
+            return
+        }
         guard permissionManager.isAccessibilityGranted else {
             logger.warning("Accessibility permission not granted, skipping hotkey setup")
             return

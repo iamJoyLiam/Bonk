@@ -53,24 +53,43 @@ extension QuakeConfiguration {
     }
 
     /// Load configuration from UserDefaults.
-    static func load() -> QuakeConfiguration {
-        let defaults = UserDefaults.standard
-        return QuakeConfiguration(
-            enabled: defaults.bool(forKey: Keys.enabled),
-            shortcut: HotkeyShortcut(
-                keyCode: UInt32(defaults.integer(forKey: Keys.hotkeyKeyCode)),
-                modifiers: Self.modifiersFromRaw(defaults.integer(forKey: Keys.hotkeyModifiers))
-            ),
-            heightRatio: CGFloat(defaults.double(forKey: Keys.heightRatio)),
-            widthRatio: CGFloat(defaults.double(forKey: Keys.widthRatio)),
-            autoHideOnFocusLoss: defaults.bool(forKey: Keys.autoHideOnFocusLoss),
-            escBehavior: EscBehavior(rawValue: defaults.string(forKey: Keys.escBehavior) ?? "") ?? .onlyWhenNoAlternateScreen
-        )
+    ///
+    /// Absent keys must keep the struct's defaults. `bool(forKey:)` and
+    /// `double(forKey:)` return false/0 for a key that was never written, which
+    /// would silently turn Quake off (and collapse the window ratios) on a
+    /// first launch. `object(forKey:)` distinguishes "not set" from "set to 0".
+    static func load(defaults: UserDefaults = .standard) -> QuakeConfiguration {
+        var config = QuakeConfiguration()
+        if let value = defaults.object(forKey: Keys.enabled) as? Bool {
+            config.enabled = value
+        }
+        if let keyCode = defaults.object(forKey: Keys.hotkeyKeyCode) as? Int,
+           let modifiers = defaults.object(forKey: Keys.hotkeyModifiers) as? Int
+        {
+            config.shortcut = HotkeyShortcut(
+                keyCode: UInt32(keyCode),
+                modifiers: Self.modifiersFromRaw(modifiers)
+            )
+        }
+        if let value = defaults.object(forKey: Keys.heightRatio) as? Double {
+            config.heightRatio = CGFloat(value)
+        }
+        if let value = defaults.object(forKey: Keys.widthRatio) as? Double {
+            config.widthRatio = CGFloat(value)
+        }
+        if let value = defaults.object(forKey: Keys.autoHideOnFocusLoss) as? Bool {
+            config.autoHideOnFocusLoss = value
+        }
+        if let value = defaults.object(forKey: Keys.escBehavior) as? String,
+           let behavior = EscBehavior(rawValue: value)
+        {
+            config.escBehavior = behavior
+        }
+        return config
     }
 
     /// Save configuration to UserDefaults.
-    func save() {
-        let defaults = UserDefaults.standard
+    func save(defaults: UserDefaults = .standard) {
         defaults.set(enabled, forKey: Keys.enabled)
         defaults.set(Int(shortcut.keyCode), forKey: Keys.hotkeyKeyCode)
         defaults.set(Self.modifiersToRaw(shortcut.modifiers), forKey: Keys.hotkeyModifiers)
