@@ -11,6 +11,8 @@ import Citadel
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
+import NIOFoundationCompat
+import NIOFoundationEssentialsCompat
 import os
 
 final class NativeSSHSession: SSHSession, @unchecked Sendable {
@@ -408,7 +410,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
                         // session still has open is renamed as SSH_FX_FAILURE, and a
                         // deferred Task closes them only after that failure.
                         for handle in pool { await handle.close() }
-                        try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp)
+                        try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp, localURL: localURL)
                     } catch {
                         for handle in pool { await handle.close() }
                         throw error
@@ -447,7 +449,7 @@ private final class CitadelSFTPChannel: SFTPChannel {
                 }
                 if total == 0 { onProgress(1.0) }
                 try? await file.close()
-                try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp)
+                try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp, localURL: localURL)
             } catch {
                 try? await file.close()
                 try? await sftp.remove(at: tempRemotePath)
@@ -459,18 +461,58 @@ private final class CitadelSFTPChannel: SFTPChannel {
         }
     }
 
+    /// Verify `.part` bytes `0..length` match the local source `0..length`.
+    ///
+    /// Size equality is not proof: a pooled transfer can leave holes. Reading
+    /// back and comparing makes a contiguous-prefix check before any trust in
+    /// the partial file (and before any future resume).
+    private func contiguousPrefixMatches(
+        tempPath: String, localURL: URL, length: UInt64, sftp: SFTPClient
+    ) async -> Bool {
+        guard length > 0 else { return true }
+        let cap = min(length, UInt64(UInt32.max))
+        // Local bytes.
+        let localData: Data
+        do {
+            let localReader = try SFTPTransferActor(url: localURL)
+            localData = try await localReader.readChunk(offset: 0, length: Int(cap))
+            await localReader.close()
+        } catch {
+            return false
+        }
+        // Remote bytes.
+        let remoteData: Data
+        do {
+            let remoteFile = try await sftp.openFile(filePath: tempPath, flags: [.read])
+            let buf = try await remoteFile.read(from: 0, length: UInt32(cap))
+            remoteData = Data(buffer: buf)
+            try? await remoteFile.close()
+        } catch {
+            return false
+        }
+        return localData.count == remoteData.count && localData == remoteData
+    }
+
     private func remotePartSize(_ path: String, sftp: SFTPClient) async -> UInt64? {
         let attributes = try? await sftp.getAttributes(at: path)
         return attributes?.size
     }
 
-    private func verifyAndRenameRemote(tempPath: String, finalPath: String, expectedBytes: UInt64, sftp: SFTPClient) async throws {
+    private func verifyAndRenameRemote(tempPath: String, finalPath: String, expectedBytes: UInt64, sftp: SFTPClient, localURL: URL? = nil) async throws {
         if expectedBytes > 0 {
             let attrs = try await sftp.getAttributes(at: tempPath)
             guard let size = attrs.size, size == expectedBytes else {
                 let got = attrs.size ?? 0
                 try? await sftp.remove(at: tempPath)
                 throw SFTPServiceError.operationFailed("Upload incomplete: expected \(expectedBytes) got \(got)")
+            }
+        }
+        // Content verify: size equality is not proof of no holes.
+        if let localURL, expectedBytes > 0 {
+            let ok = await contiguousPrefixMatches(tempPath: tempPath, localURL: localURL, length: expectedBytes, sftp: sftp)
+            guard ok else {
+                try? await sftp.remove(at: tempPath)
+                throw SFTPServiceError.operationFailed("Upload integrity check failed: partial content does not match source")
             }
         }
         // v3 rename does not replace an existing file; it returns

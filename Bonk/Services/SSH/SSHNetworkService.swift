@@ -418,7 +418,11 @@ public actor SSHNetworkService {
             authenticationMethod: citadelAuth,
             hostKeyValidator: .custom(validator),
             reconnect: .never,
-            algorithms: .all
+            algorithms: .all,
+            // 8MB on the primary connection too, not just pooled shards: bigger
+            // packets keep a fat pipe full on slow-RTT links. Citadel only
+            // exposes maximumPacketSize (it sets window too; no separate knob).
+            protocolOptions: [.maximumPacketSize(SFTPChannelTuning.windowBytes)]
         )
         Log.ssh.info("[ESTABLISH] SSHClient.connect returned successfully")
 
