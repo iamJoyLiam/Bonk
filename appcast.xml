@@ -6,6 +6,39 @@
     <channel>
         <title>Bonk</title>
         <item>
+        <title>2026.5.5</title>
+        <pubDate>二, 01 12月 2026 14:13:07 +0800</pubDate>
+        <sparkle:version>20265005</sparkle:version>
+        <sparkle:shortVersionString>2026.5.5</sparkle:shortVersionString>
+        <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+        <description><![CDATA[
+## Changes
+
+- Fixed SSH host-key trust being decided differently by each transport; a changed host key is now refused before credentials are sent, and Settings has a Host Keys section to forget a key after verifying its replacement out of band.
+- Fixed terminal tab selection when several tabs connect to the same host; clicking a tab no longer switches to a different one.
+- Improved SFTP uploads on slow networks: failed transfers resume from the bytes already written, progress does not restart at zero on a retry, and transfers can be cancelled.
+- Fixed a crash during large SFTP uploads that fell back to OpenSSH.
+- Removed the save prompt shown after a serial port connection succeeds.
+- Fixed Quake re-enabling itself on launch after being turned off.
+        ]]></description>
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.5.5/Bonk-2026.5.5-arm64.dmg"
+            length="26397832"
+            type="application/octet-stream"
+            sparkle:edSignature="FPwu8VjKv4/4TKegAEpZPeyXDAbOwnorj8pXwZ4MOBoR61ymSv/yZRVINuJsHLGhtgqScUMGb4lXdzYtJNLzCQ=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="arm64"
+        />
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.5.5/Bonk-2026.5.5-x86_64.dmg"
+            length="27471507"
+            type="application/octet-stream"
+            sparkle:edSignature="tsAQNGIYsFTApUnZdtsYX0DgO/YcZhTSH7AnlkazmrbdGHVSDD4Lw2EYX/qLXrSsIIrDdX2YEmRUXTFHXjEuAg=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="x86_64"
+        />
+    </item>
+    <item>
         <title>2026.5.4</title>
         <pubDate>Mon, 26 Oct 2026 14:09:52 +0800</pubDate>
         <sparkle:version>20265004</sparkle:version>
