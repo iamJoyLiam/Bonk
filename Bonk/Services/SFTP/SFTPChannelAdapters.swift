@@ -105,7 +105,7 @@ final class CitadelSFTPAdapter: SFTPChannel {
                     )
                     await closePool(pool)
                     pool = []
-                    try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp)
+                    try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp, localURL: localURL)
                     if total == 0 { onProgress(1.0) }
                     return
                 } catch {
@@ -133,7 +133,7 @@ final class CitadelSFTPAdapter: SFTPChannel {
                 }
                 if total == 0 { onProgress(1.0) }
                 try? await file.close()
-                try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp)
+                try await verifyAndRenameRemote(tempPath: tempRemotePath, finalPath: remotePath, expectedBytes: total, sftp: sftp, localURL: localURL)
             } catch {
                 try? await file.close()
                 try? await sftp.remove(at: tempRemotePath)
@@ -151,13 +151,41 @@ final class CitadelSFTPAdapter: SFTPChannel {
         return attributes?.size
     }
 
-    private func verifyAndRenameRemote(tempPath: String, finalPath: String, expectedBytes: UInt64, sftp: SFTPClient) async throws {
+    private func contiguousPrefixMatches(tempPath: String, localURL: URL, length: UInt64, sftp: SFTPClient) async -> Bool {
+        guard length > 0 else { return true }
+        let cap = min(length, UInt64(UInt32.max))
+        let localData: Data
+        do {
+            let reader = try SFTPTransferActor(url: localURL)
+            localData = try await reader.readChunk(offset: 0, length: Int(cap))
+            await reader.close()
+        } catch { return false }
+        let remoteData: Data
+        do {
+            let remoteFile = try await sftp.openFile(filePath: tempPath, flags: [.read])
+            let buf = try await remoteFile.read(from: 0, length: UInt32(cap))
+            remoteData = Data(buffer: buf)
+            try? await remoteFile.close()
+        } catch { return false }
+        return localData.count == remoteData.count && localData == remoteData
+    }
+
+    private func verifyAndRenameRemote(tempPath: String, finalPath: String, expectedBytes: UInt64, sftp: SFTPClient, localURL: URL? = nil) async throws {
         if expectedBytes > 0 {
             let attrs = try await sftp.getAttributes(at: tempPath)
             guard let size = attrs.size, size == expectedBytes else {
                 let got = attrs.size ?? 0
                 try? await sftp.remove(at: tempPath)
                 throw SFTPServiceError.operationFailed("Upload incomplete: expected \(expectedBytes) got \(got)")
+            }
+        }
+        // Content verify (contiguous prefix + read-back compare), like the
+        // Citadel native path. Size equality alone can miss holes.
+        if let localURL, expectedBytes > 0 {
+            let ok = await contiguousPrefixMatches(tempPath: tempPath, localURL: localURL, length: expectedBytes, sftp: sftp)
+            guard ok else {
+                try? await sftp.remove(at: tempPath)
+                throw SFTPServiceError.operationFailed("Upload integrity check failed: partial content does not match source")
             }
         }
         // Replace semantics (mirrors verifyAndMove): servers ignore the

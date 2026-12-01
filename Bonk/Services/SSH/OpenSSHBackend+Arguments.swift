@@ -48,7 +48,10 @@
             // protocol overhead); 262144 gets the transfer killed with
             // "Outbound message too long". 64K matches the Citadel chunk size.
             var args = commonOpenSSHArguments(
-                additionalOptions: ["-B", "65536", "-R", "64"],
+                // -C: let ssh deflate; `SFTPCompressionStrategy.shouldCompress`
+                // design intent. Note fast LANs can slightly lose, but slow
+                // links win; this is applied unconditionally here.
+                additionalOptions: ["-B", "65536", "-R", "64", "-C"],
                 attemptID: attemptID,
                 knownHostsPath: knownHostsPath,
                 jumpKnownHostsPath: jumpKnownHostsPath
