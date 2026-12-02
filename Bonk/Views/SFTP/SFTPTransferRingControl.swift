@@ -59,8 +59,15 @@ final class SFTPTransferRingControl: NSButton {
     override var isOpaque: Bool { false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        bounds.contains(point) ? self : nil
+        // `point` arrives in superview coordinates, not bounds. Convert before
+        // testing, otherwise a toolbar offset can return nil and swallow clicks.
+        bounds.contains(convert(point, from: superview)) ? self : nil
     }
+
+    /// Deliver the first click even when the window isn't key. Without this the
+    /// first click activates the window and isn't delivered; the ring only opens
+    /// on a second click.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func refresh(aggregate: SFTPTransferAggregate) {
         self.aggregate = aggregate
@@ -515,7 +522,12 @@ extension SFTPTransferRingItemController: NSPopoverDelegate {
     /// Without this the controller keeps a strong reference to a popover the user
     /// already dismissed, and each open/close cycle piles another one up.
     func popoverDidClose(_ notification: Notification) {
-        popover = nil
+        // Only clear if this notification is for the popover we're tracking;
+        // a `.transient` close + `togglePopover` ordering can otherwise nil a
+        // newly reassigned `popover`.
+        if notification.object as? NSPopover === popover {
+            popover = nil
+        }
     }
 }
 

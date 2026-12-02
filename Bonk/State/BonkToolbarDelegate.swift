@@ -47,9 +47,13 @@ final class BonkToolbarDelegate: NSObject, NSToolbarDelegate {
     /// AppKit may keep displaying an earlier instance after the panel closes.
     /// Releasing an active controller leaves a dead target and a frozen ring.
     private var ringItemControllers: [ServerResourceRingItemController] = []
-    /// Same reasoning as the server rings: releasing the controller strands the
-    /// toolbar item with a dead target and a frozen ring.
-    private var sftpTransferController: SFTPTransferRingItemController?
+    /// Same reasoning as the server rings: keep every controller alive. Toolbar
+    /// customization recreates items (`willBeInsertedIntoToolbar` + autosave)
+    /// and AppKit may keep displaying an earlier instance. `NSControl.target` is
+    /// weak, so releasing an active controller nils the target and clicks stop
+    /// landing. Append, never overwrite; `willBeInsertedIntoToolbar` is not a
+    /// retention signal.
+    private var sftpTransferControllers: [SFTPTransferRingItemController] = []
 
     init(coordinator: ToolbarCoordinator) {
         self.coordinator = coordinator
@@ -213,7 +217,7 @@ final class BonkToolbarDelegate: NSObject, NSToolbarDelegate {
 
         case SFTPTransferRingItemController.identifier:
             let controller = SFTPTransferRingItemController(coordinator: coordinator)
-            sftpTransferController = controller
+            sftpTransferControllers.append(controller)
             return controller.item
 
         case .sftp:
