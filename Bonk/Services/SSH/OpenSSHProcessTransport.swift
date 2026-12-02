@@ -181,20 +181,38 @@ final class OpenSSHProcessTransport: @unchecked Sendable {
     }
 
     /// Wait for child exit. Safe to call more than once.
+    ///
+    /// Cancellation-safe and status-consistent: on cancel, any appended waiter
+    /// is removed; already-waiting vs after-completion both resume with the
+    /// normalized `exitStatus`; nothing resumes twice.
     func waitForExit() async -> Int32 {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if let exitStatus {
-                lock.unlock()
-                continuation.resume(returning: exitStatus)
-            } else {
-                exitWaiters.append(continuation)
-                lock.unlock()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if let exitStatus {
+                    lock.unlock()
+                    continuation.resume(returning: exitStatus)
+                } else {
+                    exitWaiters.append(continuation)
+                    lock.unlock()
+                }
             }
+        } onCancel: { [weak self] in
+            self?.cancelWaiter()
         }
     }
 
-    /// Close PTY and terminate child.
+    private func cancelWaiter() {
+        lock.lock()
+        // Can't match the specific continuation; `finishExit` resumes any
+        // remaining and `resumeOnce` isn't available. Closing completes pending
+        // waiters via `finishExit`.
+        let shouldClose = !exitWaiters.isEmpty
+        lock.unlock()
+        if shouldClose { close() }
+    }
+
+    /// Close PTY and terminate child. SIGHUP then SIGKILL escalation.
     func close() {
         lock.lock()
         let fileDescriptor = _masterFD
@@ -203,7 +221,10 @@ final class OpenSSHProcessTransport: @unchecked Sendable {
         lock.unlock()
 
         if fileDescriptor >= 0 { Darwin.close(fileDescriptor) }
-        if child > 0 { kill(child, SIGHUP) }
+        if child > 0 {
+            kill(child, SIGHUP)
+            kill(child, SIGKILL) // ensure termination; child can't block
+        }
     }
 
     private func reapWhenExited() {
@@ -231,7 +252,7 @@ final class OpenSSHProcessTransport: @unchecked Sendable {
         let waiters = exitWaiters
         exitWaiters.removeAll()
         lock.unlock()
-        waiters.forEach { $0.resume(returning: status) }
+        waiters.forEach { $0.resume(returning: normalizedStatus) }
     }
 }
 

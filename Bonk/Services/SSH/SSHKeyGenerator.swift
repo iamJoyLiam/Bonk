@@ -84,36 +84,11 @@ enum SSHKeyGenerator {
         // No passphrase requested: an unencrypted key is what was asked for, so
         // the fallback is a legitimate degradation here rather than a silent
         // withdrawal of a security control.
-        // TEMPORARY DIAGNOSTIC. The failure reason already exists inside the
-        // thrown error (it carries ssh-keygen's stderr); `try?` is what hides it.
-        // Write it where the harness will not swallow it, then rethrow.
-        let diagPath = "/private/var/folders/ql/gl8fnjcs0v90czmxh7h4rlqr0000gn/T/opencode/sshkeygen-diag.txt"
-        func diag(_ line: String) {
-            let existing = (try? String(contentsOfFile: diagPath, encoding: .utf8)) ?? ""
-            try? Data((existing + line + "\n").utf8).write(to: URL(fileURLWithPath: diagPath))
-        }
-        diag("ENTER nil-path type=\(type.rawValue) tmpDir=\(NSTemporaryDirectory())")
-        do {
-            let result = try generateViaSSHKeygen(type: type, secret: nil)
-            diag("SUCCESS pemHead=\(result.privateKeyPEM.prefix(40).debugDescription)")
-            return result
-        } catch {
-            diag("THROW type=\(type.rawValue) error=\(error)")
-            throw error
-        }
-        switch type {
-        case .ed25519:
-            return try generateEd25519()
-        case .rsa2048:
-            return try generateRSA(bits: 2048)
-        case .rsa4096:
-            return try generateRSA(bits: 4096)
-        case .ecdsaP256:
-            return try generateECDSA(bits: 256)
-        case .ecdsaP384:
-            return try generateECDSA(bits: 384)
-        }
+        // No secret is written to disk; failures propagate with ssh-keygen's
+        // own stderr in the thrown error.
+        return try generateViaSSHKeygen(type: type, secret: nil)
     }
+
 
     /// Best-effort overwrite of a buffer holding secret material.
     ///

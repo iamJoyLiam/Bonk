@@ -470,7 +470,7 @@ final class OpenSSHBackend: @unchecked Sendable {
         // memory without limit; the tail is enough for error extraction.
         var output = BoundedTextTail(limit: Self.diagnosticTailLimit)
         for await chunk in rawStream { output.append(chunk) }
-        let status = try await withThrowingTimeout(of: .seconds(30)) { await process.waitForExit() }
+        let status = try await withHardTimeout(.seconds(30), onCancel: { process.close() }) { await process.waitForExit() }
         session.close()
         guard status == 0 else {
             let detail = Self.cleanCommandOutput(output.value)
@@ -656,7 +656,7 @@ final class OpenSSHBackend: @unchecked Sendable {
             while let chunk = await streamIterator.next() { output.append(chunk) }
             // `sftp` can wedge after `quit`; bound the wait and fail rather than
             // hang. Stall + readiness deadlines don't cover this tail.
-            let status = try await withThrowingTimeout(of: .seconds(30)) { await process.waitForExit() }
+            let status = try await withHardTimeout(.seconds(30), onCancel: { process.close() }) { await process.waitForExit() }
             session.close(); process.close(); registerProcess?(nil)
             guard status == 0 else {
                 let detail = Self.cleanCommandOutput(output.value)

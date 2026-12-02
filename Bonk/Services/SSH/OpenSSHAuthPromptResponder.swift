@@ -251,7 +251,7 @@ final class OpenSSHAuthPromptResponder: @unchecked Sendable {
 
     private func matchesPasswordPrompt(_ text: String) -> Bool {
         text.range(
-            of: #"(?i)(password|passphrase|verification code|otp|token|2fa).*:\s*$"#,
+            of: #"(?i)(password|passphrase).*:\s*$"#,
             options: .regularExpression
         ) != nil
     }
