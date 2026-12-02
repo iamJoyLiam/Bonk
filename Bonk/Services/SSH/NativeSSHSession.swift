@@ -401,10 +401,14 @@ private final class CitadelSFTPChannel: SFTPChannel {
         do {
             // Parallel runs on its own TCP sessions. It does not write through
             // `sftp`, so a failure leaves the live channel for the single stream.
-            if SFTPParallelStrategy.shouldUseParallel(totalBytes: total),
+            // Route the VNext Citadel path through the same SFTPTransferPlanner
+            // policy as legacy (size + RTT + operation), not a separate
+            // SFTPParallelStrategy. Pipeline is set to 128 elsewhere.
+            let decision = SFTPTransferPlanner.profile(sizeBytes: total, rttMs: nil, operation: .write)
+            if let poolShards = decision.poolShards, total > 0,
                let cfg = pooledConfig, let store = pooledHostKeyStore {
-                let shards = SFTPParallelStrategy.shardCount(for: total)
-                Log.sftp.info("[POOL] try N×TCP upload total=\(total) shards=\(shards)")
+                let shards = poolShards
+                Log.sftp.info("[POOL] planner \(decision.rawValue) try N×TCP upload total=\(total) shards=\(shards)")
                 do {
                     let pool = try await SFTPMultiTCPPool.makePool(config: cfg, hostKeyStore: store, count: shards)
                     do {

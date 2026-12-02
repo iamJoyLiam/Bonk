@@ -43,15 +43,8 @@ enum SFTPParallelStrategy {
 
     /// Pipeline depth per shard — tuned for 64K chunk, BDP 6-12MB, keep 32-64MB in flight for max speed
     static func pipelinePerShard(shards: Int, totalBytes: UInt64) -> Int {
-        switch shards {
-        case 1:
-            if totalBytes > 100 * 1024 * 1024 { return 128 } // 128*64K=8MB single, pipeline hides RTT
-            if totalBytes > 10 * 1024 * 1024 { return 64 }  // 64*64K=4MB
-            return 32 // 32*64K=2MB
-        case 4: return 64  // 4×64×64K=16MB
-        case 8: return 64  // 8×64×64K=32MB
-        default: return 64
-        }
+        // 128 per shard, "极速" choice. in-flight = shards*128*64KB.
+        128
     }
 
     /// Extra TCP sessions, not sharded writes on the live channel.
