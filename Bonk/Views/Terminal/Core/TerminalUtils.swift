@@ -45,14 +45,14 @@ func mapCursorStyle(_ style: String, blink: Bool) -> SwiftTerm.CursorStyle {
 
 /// Apply color scheme to a terminal view.
 @MainActor
-func applyColorScheme(to view: SwiftTerm.TerminalView, scheme: TerminalColorScheme) {
+func applyColorScheme(to view: SwiftTerm.TerminalView, scheme: TerminalColorScheme, minimumContrastRatio: CGFloat = 3.0) {
     view.nativeBackgroundColor = scheme.background.nsColor
     view.nativeForegroundColor = scheme.foreground.nsColor
     view.installColors(scheme.swiftTermColors)
     // New SwiftTerm (1.99.x) features: keep text readable on any background
     // without changing palette; allow explicit cell backgrounds to share
-    // background translucency.
-    view.minimumContrastRatio = 3.0
+    // background translucency (only visible when background alpha < 1).
+    view.minimumContrastRatio = minimumContrastRatio
     view.translucentCellBackgrounds = true
 }
 
