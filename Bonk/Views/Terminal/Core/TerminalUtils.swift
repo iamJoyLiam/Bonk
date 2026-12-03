@@ -49,6 +49,11 @@ func applyColorScheme(to view: SwiftTerm.TerminalView, scheme: TerminalColorSche
     view.nativeBackgroundColor = scheme.background.nsColor
     view.nativeForegroundColor = scheme.foreground.nsColor
     view.installColors(scheme.swiftTermColors)
+    // New SwiftTerm (1.99.x) features: keep text readable on any background
+    // without changing palette; allow explicit cell backgrounds to share
+    // background translucency.
+    view.minimumContrastRatio = 3.0
+    view.translucentCellBackgrounds = true
 }
 
 #if os(macOS)
