@@ -452,7 +452,12 @@ public actor SSHNetworkService {
         _ command: String,
         registerHandle: CommandHandleRegistration? = nil
     ) async throws -> String {
-        guard case .connected = connectionState else {
+        // OpenSSH `connect` doesn't set `.connected` (ready after PTY gate),
+        // but exec must work on a ready OpenSSH backend. Native requires
+        // `.connected`.
+        let isConnected: Bool
+        if case .connected = connectionState { isConnected = true } else { isConnected = false }
+        guard isConnected || usesOpenSSHTransport else {
             throw SSHServiceError.notConnected
         }
         #if os(macOS)

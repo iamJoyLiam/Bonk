@@ -865,6 +865,11 @@ public final nonisolated class PTYSession: @unchecked Sendable {
                 }
             }
 
+            // No leading byte found in [offset, end): fall back to a hard
+            // boundary to guarantee forward progress (avoid infinite loop on
+            // a long invalid-UTF-8 continuation run, e.g. binary output).
+            if end <= offset { end = min(offset + maxChunkBytes, totalBytes) }
+
             if let slice = buffer.getSlice(at: offset, length: end - offset) {
                 let str = String(buffer: slice)
                 if !str.isEmpty { results.append(str) }

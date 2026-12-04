@@ -138,6 +138,7 @@ public actor AgentExecutionManager {
         isCancelling = false
     }
 
+
     public func clearActive() {
         activeHandles.removeAll()
         isCancelling = false
