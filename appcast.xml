@@ -6,6 +6,38 @@
     <channel>
         <title>Bonk</title>
         <item>
+        <title>2026.5.6</title>
+        <pubDate>一, 07 12月 2026 14:43:09 +0800</pubDate>
+        <sparkle:version>20265006</sparkle:version>
+        <sparkle:shortVersionString>2026.5.6</sparkle:shortVersionString>
+        <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+        <description><![CDATA[
+## Changes
+
+- Improved SFTP stability on slow networks: per-operation and transfer timeouts, reliable cancellation, verified temporary files, atomic rename with rollback, safer restarts, and correct short reads.
+- Fixed the SFTP transfer indicator not responding when clicked.
+- Hardened SSH connections with hard timeouts, process cleanup, cancellation handling, safer authentication matching, reconnect cleanup, and terminal output safety.
+- Upgraded the terminal engine to SwiftTerm 1.99.5, added readable contrast settings, and improved terminal resize handling.
+- Fixed credential-handling and legacy SSH compatibility issues.
+        ]]></description>
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.5.6/Bonk-2026.5.6-arm64.dmg"
+            length="27049016"
+            type="application/octet-stream"
+            sparkle:edSignature="qbMNEwyjdpSLG3z9RTktUT7eO5vEDwIn5dvw5OuAMPcPjawEnJDj0+l44mqjDchiUWovjUIMkGOyG/sKMBmoAA=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="arm64"
+        />
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.5.6/Bonk-2026.5.6-x86_64.dmg"
+            length="28948324"
+            type="application/octet-stream"
+            sparkle:edSignature="R3nFCVT1zGxgyR3X8OSZrXdECHuRFsGkAJ+EDn76vrz/gXb0V1Miy/iPVfYnlFxHza2nu3Ro4flEGX+VAeYfCA=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="x86_64"
+        />
+    </item>
+    <item>
         <title>2026.5.5</title>
         <pubDate>二, 01 12月 2026 14:13:07 +0800</pubDate>
         <sparkle:version>20265005</sparkle:version>
