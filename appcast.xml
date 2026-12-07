@@ -6,6 +6,36 @@
     <channel>
         <title>Bonk</title>
         <item>
+        <title>2026.5.7</title>
+        <pubDate>一, 07 12月 2026 15:20:18 +0800</pubDate>
+        <sparkle:version>20265007</sparkle:version>
+        <sparkle:shortVersionString>2026.5.7</sparkle:shortVersionString>
+        <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+        <description><![CDATA[
+## Changes
+
+- Reverted accidental terminal contrast/cell-background tweaks introduced in 2026.5.6; original terminal colors are left unchanged.
+- Kept the SwiftTerm 1.99.5 upgrade.
+- Release rebuild with no intentional rendering changes.
+        ]]></description>
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.5.7/Bonk-2026.5.7-arm64.dmg"
+            length="27812896"
+            type="application/octet-stream"
+            sparkle:edSignature="l8PaAwOPlmOLVsPEvJG7kz/i42pgVMnZgl3DqCGTR4G+t11NIrltKroJEY4HHE/N64twvgfpF1auModInPwfAg=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="arm64"
+        />
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.5.7/Bonk-2026.5.7-x86_64.dmg"
+            length="28231118"
+            type="application/octet-stream"
+            sparkle:edSignature="j12kHL+OPvJeIXnBvQZFIrVda9egQQtZ6lMkuyDiI/JcXD1MY2IWfvjjLkGmz2TFD9WLMzQTeimIpislhbOlDw=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="x86_64"
+        />
+    </item>
+    <item>
         <title>2026.5.6</title>
         <pubDate>一, 07 12月 2026 14:43:09 +0800</pubDate>
         <sparkle:version>20265006</sparkle:version>
