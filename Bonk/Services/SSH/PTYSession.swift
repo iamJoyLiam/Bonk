@@ -615,7 +615,7 @@ public final nonisolated class PTYSession: @unchecked Sendable {
         // Guard against garbage values (e.g., 131072x1 from un-laid-out views)
         let safeCols = max(1, min(cols, Self.maxCols))
         let safeRows = max(1, min(rows, Self.maxRows))
-        guard safeCols > 1, safeRows > 1 else { return }
+        guard safeCols >= 1, safeRows >= 1 else { return }
 
         if fileDescriptor >= 0, isProcess {
             var size = winsize()

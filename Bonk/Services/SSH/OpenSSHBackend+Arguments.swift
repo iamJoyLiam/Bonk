@@ -119,7 +119,7 @@
         }
 
         func legacyRSACompatibilityArguments() -> [String] {
-            ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa"]
+            ["-o", "HostKeyAlgorithms=+rsa-sha2-512,rsa-sha2-256", "-o", "PubkeyAcceptedAlgorithms=+rsa-sha2-512,rsa-sha2-256"]
         }
 
         func algorithmRequirementsArguments(_ req: SSHAlgorithmRequirements) -> [String] {
