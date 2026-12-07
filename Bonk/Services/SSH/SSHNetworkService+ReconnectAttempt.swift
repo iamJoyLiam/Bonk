@@ -106,7 +106,10 @@ extension SSHNetworkService {
                             Log.ssh.info("[RECOVERY_STEP] ptyReady=true outputBound=true (pendingPTY set)")
                             // Fix 2: close old only after new is confirmed (make-before-break)
                             oldPTY?.close()
-                            // oldBackend kept as openSSHBackend now, oldClient not used for openssh
+                            // Release the old OpenSSH backend so ssh children,
+                            // control-master socket, temp trust dirs, and
+                            // askpass/identity files don't leak.
+                            oldBackend?.close()
                         }
                     } catch {
                         Log.ssh.warning("[RECOVERY] OpenSSH PTY recreate failed: \(error.localizedDescription, privacy: .public)")

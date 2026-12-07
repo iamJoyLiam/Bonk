@@ -351,11 +351,16 @@ public actor SSHNetworkService {
         } catch {
             Log.ssh.error("[CONNECT] Connection failed: \(error.localizedDescription, privacy: .public)")
 
+            // Don't just drop the half-open client; close it first.
+            try? await client?.close()
             client = nil
             try? await sftpNativeClient?.close()
             sftpNativeClient = nil
             connectionState = .disconnected
             stateContinuation.yield(.disconnected)
+
+            // Never convert cancellation into a reconnect; propagate it.
+            if error is CancellationError { throw error }
 
             // Don't retry fatal errors
             if let sshError = error as? SSHServiceError {

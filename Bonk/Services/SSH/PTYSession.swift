@@ -559,9 +559,15 @@ public final nonisolated class PTYSession: @unchecked Sendable {
         let data = Data(bytes)
         var offset = 0
         while offset < data.count {
+            if Task.isCancelled { throw CancellationError() }
             let written = data.withUnsafeBytes { (rawBuffer: UnsafeRawBufferPointer) -> Int in
                 guard let base = rawBuffer.baseAddress else { return 0 }
                 return write(fileDescriptor, base.advanced(by: offset), data.count - offset)
+            }
+            if written == 0 {
+                // No progress; don't spin forever, and honor cancellation.
+                try await Task.sleep(for: .milliseconds(5))
+                continue
             }
             if written < 0 {
                 if errno == EINTR { continue }

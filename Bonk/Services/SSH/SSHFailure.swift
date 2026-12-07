@@ -84,7 +84,7 @@ enum SSHFailureClassifier {
         // ： wasUserClosed / SIGHUP， tail  Permission denied auth failed， authentication，
         // reconnect teardown  close  isClosed=true ·auth failed cancelled， AuthRetrySheet  RECOVERY_GATE blocked
         let preCombined = (tail + "\n" + stderr).lowercased()
-        let hasAuthSignal = preCombined.contains("permission denied") || preCombined.contains("authentication failed") || preCombined.contains("allauthenticationoptionsfailed") || preCombined.contains("too many authentication failures")
+        let hasAuthSignal = (preCombined.contains("permission denied (") || preCombined.contains("permission denied, please try again")) || preCombined.contains("authentication failed") || preCombined.contains("allauthenticationoptionsfailed") || preCombined.contains("too many authentication failures")
         if hasAuthSignal {
             // return cancelled， auth
         } else {
@@ -112,7 +112,7 @@ enum SSHFailureClassifier {
                 return .hostKey(line)
             }
             // authentication — Permission denied/publickey/password  .authentication
-            if lower.contains("permission denied") || lower.contains("authentication failed") || lower.contains("authentication failure")
+            if (lower.contains("permission denied (") || lower.contains("permission denied, please try again")) || lower.contains("authentication failed") || lower.contains("authentication failure")
                 || lower.contains("allauthenticationoptionsfailed") || lower.contains("all authentication options failed")
                 || lower.contains("no supported authentication methods") || lower.contains("too many authentication failures")
                 || lower.contains("no authentication methods") || lower.contains("publickey") && lower.contains("denied") {
