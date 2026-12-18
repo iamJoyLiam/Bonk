@@ -140,4 +140,68 @@ struct StoreRestoreRecoveryTests {
 
         #expect(StoreBackupManager.newestRestorableSnapshot(in: root) == good)
     }
+
+    /// Regression for the 2026-12-18 failure: six `INCIDENT-*` dirs and one
+    /// `RESTORED-*` dir filled the keep-7 budget, so each freshly written daily
+    /// snapshot was pruned immediately and the wipe guard had nothing to
+    /// restore. Incident dirs must never count as history.
+    @Test("Incident and archived dirs do not consume the snapshot retention budget")
+    func incidentDirsDoNotPruneDailySnapshots() throws {
+        let root = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["INCIDENT-20260929-225359", "INCIDENT-20261218-014931",
+                     "RESTORED-FROM-20260929-231156"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        for day in ["20261215", "20261216", "20261217"] {
+            try Self.writeSnapshot(in: root, day: day, hosts: 2)
+        }
+        let pruned = StoreBackupManager.dailyDirectoriesToPrune(in: root)
+        #expect(pruned.isEmpty, "only incident dirs exist alongside fresh daily snapshots — nothing should be pruned")
+        #expect(StoreBackupManager.hasDailySnapshot(in: root))
+    }
+
+    @Test("Only the oldest daily snapshots beyond retention are pruned")
+    func oldestDailySnapshotsArePruned() throws {
+        let root = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for day in ["20261201", "20261202", "20261203", "20261204"] {
+            try Self.writeSnapshot(in: root, day: day, hosts: 1)
+        }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("INCIDENT-20261218-014931"), withIntermediateDirectories: true)
+        #expect(StoreBackupManager.dailyDirectoriesToPrune(in: root, keep: 2) == ["20261201", "20261202"])
+    }
+
+    @Test("Incident dirs alone are not considered existing backups")
+    func incidentDirsAreNotBackups() throws {
+        let root = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("INCIDENT-20261218-014931"), withIntermediateDirectories: true)
+        #expect(!StoreBackupManager.hasDailySnapshot(in: root))
+    }
+
+    @Test("Default retention keeps the last 30 daily snapshots")
+    func defaultRetentionKeepsThirtyDays() throws {
+        let root = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var days: [String] = []
+        for index in 0..<31 {
+            let day = String(format: "202610%02d", index + 1)
+            days.append(day)
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(day), withIntermediateDirectories: true
+            )
+        }
+        let pruned = StoreBackupManager.dailyDirectoriesToPrune(in: root)
+        #expect(pruned == [days[0]])
+    }
+
+    @Test("A snapshot must hold the expected host count to be accepted")
+    func snapshotHostCountMustMatch() throws {
+        let root = try Self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let snapshot = try Self.writeSnapshot(in: root, day: "20261218", hosts: 3)
+        #expect(StoreBackupManager.snapshotIsAcceptable(at: snapshot.path, expectedHosts: 3))
+        #expect(!StoreBackupManager.snapshotIsAcceptable(at: snapshot.path, expectedHosts: 4))
+    }
 }

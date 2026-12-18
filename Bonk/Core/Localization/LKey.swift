@@ -692,6 +692,27 @@ enum LKey: String, CaseIterable {
     case importSection = "import_section"
     case quickImport = "quick_import"
 
+    // Data health (Settings → Export)
+    case dataHealth = "data_health"
+    case dataHealthHosts = "data_health_hosts"
+    case dataHealthStore = "data_health_store"
+    case dataHealthSnapshot = "data_health_snapshot"
+    case dataHealthSnapshotNone = "data_health_snapshot_none"
+    case dataHealthJournal = "data_health_journal"
+    case dataHealthJournalNone = "data_health_journal_none"
+    case dataHealthRecovered = "data_health_recovered"
+    case dataHealthWipe = "data_health_wipe"
+    case dataHealthRestoreMissing = "data_health_restore_missing"
+
+    // Launch-time recovery prompt
+    case recoveryTitle = "recovery_title"
+    case recoveryRestoredMessage = "recovery_restored_message"
+    case recoveryOfferJournal = "recovery_offer_journal"
+    case recoveryOfferSnapshot = "recovery_offer_snapshot"
+    case recoveryRestore = "recovery_restore"
+    case recoveryNotNow = "recovery_not_now"
+    case recoveryFailed = "recovery_failed"
+
     // AI agent access mode
     case aiAccessMode = "ai_access_mode"
     case aiMaxRounds = "ai_max_rounds"

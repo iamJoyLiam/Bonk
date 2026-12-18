@@ -6,6 +6,39 @@
     <channel>
         <title>Bonk</title>
         <item>
+        <title>2026.6.0</title>
+        <pubDate>五, 18 12月 2026 11:44:59 +0800</pubDate>
+        <sparkle:version>20266000</sparkle:version>
+        <sparkle:shortVersionString>2026.6.0</sparkle:shortVersionString>
+        <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+        <description><![CDATA[
+## Changes
+
+- Moved the production store to a dedicated database path and migrated existing data with host-count verification on first launch.
+- Added an append-only recovery journal that records host and credential metadata and restores the host list when the store comes up empty.
+- Added a startup schema check that detects a damaged or foreign store before it is opened, then restores the latest snapshot or quarantines the file.
+- Added a recovery prompt when no hosts are present but recoverable data exists; the prompt does not appear when hosts are already loaded.
+- Added a Data Health section in Settings showing the store path, latest snapshot, journal status, and an action to restore missing hosts.
+- Extended snapshot retention from 7 to 30 days and verified each snapshot's host count against the live store before keeping it.
+        ]]></description>
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.6.0/Bonk-2026.6.0-arm64.dmg"
+            length="26976620"
+            type="application/octet-stream"
+            sparkle:edSignature="T5LD4LnWOV/tG4tBHSVBOCJ6nvzKs/veNKt/RuqSSzEdOd307AP8YmfGo3YCtNViD3AaVZmnY8HJaP0r2D1xAw=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="arm64"
+        />
+        <enclosure
+            url="https://github.com/iamJoyLiam/Bonk/releases/download/v2026.6.0/Bonk-2026.6.0-x86_64.dmg"
+            length="28209672"
+            type="application/octet-stream"
+            sparkle:edSignature="gin+aXAgIEEPDsfKL5dBKYBS+EUijb0A8mekwBdA5Tb2Q7z8hyviDzPXvOLffe5YPCcgwqzl3TK4EL4kdhYtDg=="
+            sparkle:os="macos"
+            sparkle:cpuAffinity="x86_64"
+        />
+    </item>
+    <item>
         <title>2026.5.7</title>
         <pubDate>一, 07 12月 2026 15:20:18 +0800</pubDate>
         <sparkle:version>20265007</sparkle:version>

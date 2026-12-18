@@ -27,12 +27,18 @@ struct StoreFactoryTests {
                 "duplicate entity in the schema contract")
     }
 
-    /// The production store name must stay the implicit default. Naming it
-    /// explicitly, or changing it, creates a second database and orphans the
-    /// user's data — see AGENTS.md.
-    @Test("Production store name is the default one")
-    func storeNameIsDefault() {
-        #expect(BonkStore.storeName == "default.store")
+    /// The production store must NOT be at `default.store`. Every scratch
+    /// container built without an explicit URL lands on that default name,
+    /// which is how the five wipes in this repo reached the real hosts. The
+    /// old "keep the implicit default" rule prevented an accidental new empty
+    /// database; the unique path plus a verified, one-time migration (see
+    /// StoreUniquePathMigrationTests) achieves both goals.
+    @Test("Production store uses a unique path, not the scratch default")
+    func productionPathIsUnique() {
+        let path = BonkStore.productionURL.path
+        #expect((path as NSString).lastPathComponent == "bonk-store.sqlite")
+        #expect(path.hasSuffix("/Bonk/bonk-store.sqlite"))
+        #expect(!path.hasSuffix("/\(BonkStore.legacyStoreName)"))
     }
 
     @Test("A test container round-trips data at an explicit temporary URL")

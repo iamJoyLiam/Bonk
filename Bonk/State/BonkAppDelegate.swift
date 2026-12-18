@@ -34,6 +34,10 @@ final class BonkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var sessionManager: SessionManager?
     var workspace: WorkspaceManager?
     var coordinator: ToolbarCoordinator?
+    /// True while replacing the store with a snapshot and relaunching: the
+    /// outgoing process must not append its stale in-memory state to the
+    /// journal or overwrite the host-count marker.
+    private var isRelaunchingForRecovery = false
 
     // MARK: - Launch
 
@@ -131,6 +135,93 @@ final class BonkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         installToolbar(on: window)
         startToolbarKeepAlive(on: window)
+        presentRecoveryOfferIfNeeded(on: window)
+    }
+
+    // MARK: - Data Recovery Prompt
+
+    /// If the host list is empty but the journal or a snapshot holds hosts,
+    /// offer to bring them back instead of leaving the user staring at an
+    /// empty sidebar. Also announces a launch-time journal restore so data
+    /// never changes silently.
+    private func presentRecoveryOfferIfNeeded(on window: NSWindow) {
+        #if DEBUG
+            return
+        #else
+            let container = BonkApp.sharedModelContainer
+            let liveHosts = (try? container.mainContext.fetchCount(FetchDescriptor<HostItem>())) ?? 0
+            let entry = BonkJournal.latestValidEntry()
+            let snapshot = StoreBackupManager.newestRestorableSnapshotSummary()
+            let offer = StoreRecoveryPlanner.offer(
+                liveHostCount: liveHosts,
+                autoRestoredHosts: BonkJournal.lastRestoreCount,
+                journal: entry.map { .init(timestamp: $0.timestamp, hostCount: $0.hosts.count) },
+                snapshot: snapshot.map { .init(day: $0.day, hostCount: $0.hostCount) }
+            )
+            guard let offer else { return }
+            let i18n = I18n.shared
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = i18n.t(.recoveryTitle)
+            switch offer {
+            case .restoredFromJournal(let count):
+                alert.informativeText = i18n.tr(.recoveryRestoredMessage, args: count)
+                alert.addButton(withTitle: i18n.t(.ok))
+                alert.beginSheetModal(for: window)
+            case .restoreFromJournal(let count):
+                alert.informativeText = i18n.tr(.recoveryOfferJournal, args: count)
+                alert.addButton(withTitle: i18n.t(.recoveryRestore))
+                alert.addButton(withTitle: i18n.t(.recoveryNotNow))
+                alert.beginSheetModal(for: window) { [weak self] response in
+                    guard response == .alertFirstButtonReturn else { return }
+                    Task { @MainActor in
+                        let context = BonkApp.sharedModelContainer.mainContext
+                        if BonkJournal.restoreIfStoreEmpty(context: context) == 0 {
+                            self?.presentRecoveryFailure(on: window)
+                        }
+                    }
+                }
+            case .restoreFromSnapshot(let day, let count):
+                alert.informativeText = i18n.tr(.recoveryOfferSnapshot, args: day, count)
+                alert.addButton(withTitle: i18n.t(.recoveryRestore))
+                alert.addButton(withTitle: i18n.t(.recoveryNotNow))
+                alert.beginSheetModal(for: window) { [weak self] response in
+                    guard response == .alertFirstButtonReturn else { return }
+                    Task { @MainActor in
+                        if StoreBackupManager.restoreLatestKnownGood() != nil {
+                            self?.relaunchForRecovery()
+                        } else {
+                            self?.presentRecoveryFailure(on: window)
+                        }
+                    }
+                }
+            }
+        #endif
+    }
+
+    private func presentRecoveryFailure(on window: NSWindow) {
+        let i18n = I18n.shared
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = i18n.t(.recoveryTitle)
+        alert.informativeText = i18n.t(.recoveryFailed)
+        alert.addButton(withTitle: i18n.t(.ok))
+        alert.beginSheetModal(for: window)
+    }
+
+    private func relaunchForRecovery() {
+        isRelaunchingForRecovery = true
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { [weak self] _, error in
+            DispatchQueue.main.async {
+                if error == nil {
+                    NSApp.terminate(nil)
+                } else {
+                    self?.isRelaunchingForRecovery = false
+                }
+            }
+        }
     }
 
     // MARK: - Window Closing
@@ -352,7 +443,14 @@ final class BonkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // "the store was destroyed", so it has to be trustworthy: the previous
         // wiring sat in the Settings scene's scenePhase, which on macOS is
         // AppKit-owned and effectively never reaches .background.
-        StoreHealthGuard.recordHostCount(currentHostCount())
+        // Flush one final journal entry before exit; edits are also appended
+        // after every save and periodically while the app is alive. Skipped
+        // when the process is relaunching into a restored snapshot, where the
+        // in-memory state is stale by design.
+        if !isRelaunchingForRecovery {
+            BonkJournal.appendSnapshotOnTerminate(container: BonkApp.sharedModelContainer)
+            StoreHealthGuard.recordHostCount(currentHostCount())
+        }
         // Kill every bonk-ssh child so no PTY-holding process survives the
         // app (a plain app exit leaves the ssh children behind until the
         // NEXT launch's cleanup runs).

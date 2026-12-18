@@ -20,17 +20,42 @@ struct BonkApp: App {
         } else {
             UserDefaults.standard.set([saved], forKey: "AppleLanguages")
         }
+        // One-time move off the collision-prone `default.store` path. Must
+        // happen before the guard and the container: they both target the new
+        // path. The migration verifies data before installing it.
+        switch BonkStore.migrateLegacyStoreIfNeeded() {
+        case .notNeeded: break
+        case .migrated(let hosts):
+            Log.app.notice("Store migrated to a unique path with \(hosts, privacy: .public) hosts")
+        case .failed(let why):
+            Log.app.fault("Store migration failed: \(why, privacy: .public) — legacy file left intact")
+        }
         // Forensics first: freeze any wipe scene BEFORE the container opens
         // (never auto-restore — that would destroy evidence). Then force
         // store init at launch (fail fast on corruption instead of trapping
         // mid-session), snapshot it, and watch the live file for external
         // interference.
-        StoreHealthGuard.freezeIncidentIfWiped()
+        // Schema preflight BEFORE the container opens: a store written by a
+        // foreign schema is frozen and recovered/quarantined, never handed to
+        // SwiftData migration. When the schema is intact, fall through to the
+        // marker-based wipe check as before.
+        switch StoreHealthGuard.preflightStoreSchema() {
+        case .healthy:
+            StoreHealthGuard.freezeIncidentIfWiped()
+        case .recovered(let incident, let snapshot):
+            Log.app.notice("Store preflight recovered from snapshot \(snapshot, privacy: .public); scene frozen at \(incident, privacy: .public)")
+        case .quarantined(let incident):
+            Log.app.fault("Store preflight quarantined a damaged store (\(incident, privacy: .public)); journal recovery will run after the container opens")
+        }
         // Remove credential temp files a previous crash left behind. Nothing
         // can clean up at the instant the process dies, so recovery is on the
         // next launch.
         SecureTempFileSweeper.sweepStale()
         _ = Self.sharedModelContainer
+        // Append-only recovery journal: if the store is empty but the journal
+        // has data (wipe, or snapshot restore unavailable), rebuild from it.
+        // Otherwise record a baseline entry and keep appending after saves.
+        BonkJournal.recoverOnLaunch(container: Self.sharedModelContainer)
         StoreBackupManager.backupIfNeeded()
         StoreHealthGuard.startWatching()
         // Carry any pre-canonical host-key trust into the canonical store.

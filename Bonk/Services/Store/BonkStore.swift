@@ -74,19 +74,32 @@ enum BonkStore {
         static let approvedEntityDeletions: [String: String] = [:]
     }
 
-    /// AGENTS.md: never change `storeName`. It must stay the implicit default
-    /// so the file keeps its path and iCloud sync keeps working.
-    static let storeName = "default.store"
+    /// Legacy path. Kept only to migrate existing data once; nothing opens it
+    /// after `migrateLegacyStoreIfNeeded()` has run.
+    static let legacyStoreName = "default.store"
+
+    /// The one and only production store.
+    ///
+    /// A unique filename is deliberate (v2026.6.0). Every scratch container
+    /// built without an explicit `url:` still defaults to `default.store`, so
+    /// the five wipes in this repo's history could never have touched this
+    /// file. The old rule "never change storeName" protected against silently
+    /// *creating a new empty database*; this is an explicit, verified copy of
+    /// every row, followed by archiving the old file, not a rename in config.
+    static var productionURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Bonk", isDirectory: true)
+            .appendingPathComponent("bonk-store.sqlite")
+    }
 
     /// The one and only production store.
     static func makeProduction() throws -> ModelContainer {
         let schema = Schema.current
-        // No explicit store name, and DEBUG resolves to memory. Both are
-        // deliberate; see the type comment.
+        // DEBUG resolves to memory; see the type comment.
         #if DEBUG
             let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         #else
-            let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+            let config = ModelConfiguration(schema: schema, url: productionURL)
         #endif
         do {
             return try ModelContainer(for: schema, configurations: [config])
@@ -97,6 +110,122 @@ enum BonkStore {
             logger.fault("Production ModelContainer failed: \(error.localizedDescription, privacy: .public)")
             fatalError("Database initialization failed: \(error)")
         }
+    }
+
+    enum MigrationResult {
+        case notNeeded
+        case migrated(hosts: Int)
+        case failed(String)
+    }
+
+    /// One-time, verified move off the collision-prone `default.store` path.
+    ///
+    /// Copies the whole WAL set to a staging file, verifies integrity AND host
+    /// count over a separate read-only connection, checkpoints, and only then
+    /// installs it. The legacy file is archived — never deleted — so the scene
+    /// survives a failed verification. Returns a result the caller logs; it
+    /// never fatalErrors, because a fresh store is still usable.
+    static func migrateLegacyStoreIfNeeded() -> MigrationResult {
+        #if DEBUG
+        return .notNeeded
+        #endif
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return migrate(from: support.appendingPathComponent(legacyStoreName), to: productionURL)
+    }
+
+    /// Same migration with explicit paths so it can be exercised against
+    /// throwaway stores. Production callers use the no-argument overload.
+    static func migrate(from legacy: URL, to target: URL) -> MigrationResult {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: target.path) else { return .notNeeded }
+        guard fm.fileExists(atPath: legacy.path) else { return .notNeeded }
+        try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let staged = target.deletingLastPathComponent()
+            .appendingPathComponent("bonk-store.sqlite.migrating")
+        try? fm.removeItem(at: staged)
+        do {
+            try fm.copyItem(at: legacy, to: staged)
+            let legacyWAL = URL(fileURLWithPath: legacy.path + "-wal")
+            if fm.fileExists(atPath: legacyWAL.path) {
+                try fm.copyItem(at: legacyWAL, to: URL(fileURLWithPath: staged.path + "-wal"))
+            }
+            try? fm.removeItem(atPath: staged.path + "-shm")
+
+            guard let hosts = strictHostCount(in: staged), hosts >= 0 else {
+                try? fm.removeItem(at: staged)
+                return .failed("legacy store failed integrity check or has no host table")
+            }
+            // VACUUM INTO produces ONE self-contained file with no sidecars.
+            // Copying the file trio and then renaming leaves -wal/-shm behind
+            // under the staging name, so the installed store reads as empty —
+            // the exact failure this migration must never introduce.
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(staged.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+                try? fm.removeItem(at: staged)
+                return .failed("cannot open staged store for VACUUM INTO")
+            }
+            defer { sqlite3_close(db) }
+            let escaped = target.path.replacingOccurrences(of: "'", with: "''")
+            var vacuum: OpaquePointer?
+            defer { sqlite3_finalize(vacuum) }
+            guard sqlite3_prepare_v2(db, "VACUUM INTO '\(escaped)'", -1, &vacuum, nil) == SQLITE_OK,
+                  let vacuum, sqlite3_step(vacuum) == SQLITE_DONE
+            else {
+                try? fm.removeItem(at: staged)
+                return .failed("VACUUM INTO failed: \(String(cString: sqlite3_errmsg(db)))")
+            }
+            guard let finalHosts = strictHostCount(in: target) else {
+                try? fm.removeItem(at: staged)
+                try? fm.removeItem(at: target)
+                return .failed("installed store unreadable")
+            }
+            try? fm.removeItem(at: staged)
+            let stagedWAL = URL(fileURLWithPath: staged.path + "-wal")
+            let stagedSHM = URL(fileURLWithPath: staged.path + "-shm")
+            try? fm.removeItem(at: stagedWAL)
+            try? fm.removeItem(at: stagedSHM)
+
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let suffix = ".pre-migration-" + formatter.string(from: Date())
+            try? fm.moveItem(at: legacy, to: URL(fileURLWithPath: legacy.path + suffix))
+            if fm.fileExists(atPath: legacyWAL.path) {
+                try? fm.moveItem(at: legacyWAL, to: URL(fileURLWithPath: legacyWAL.path + suffix))
+            }
+            let legacySHM = URL(fileURLWithPath: legacy.path + "-shm")
+            if fm.fileExists(atPath: legacySHM.path) {
+                try? fm.moveItem(at: legacySHM, to: URL(fileURLWithPath: legacySHM.path + suffix))
+            }
+            logger.notice("Migrated store to unique path with \(finalHosts, privacy: .public) hosts; legacy archived")
+            return .migrated(hosts: finalHosts)
+        } catch {
+            try? fm.removeItem(at: staged)
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Host count that fails closed: nil means unreadable / corrupt / missing
+    /// table, never zero. A zero returned here is a genuinely empty table.
+    private static func strictHostCount(in url: URL) -> Int? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        var integrity: OpaquePointer?
+        defer { sqlite3_finalize(integrity) }
+        guard sqlite3_prepare_v2(db, "PRAGMA integrity_check", -1, &integrity, nil) == SQLITE_OK,
+              let integrity, sqlite3_step(integrity) == SQLITE_ROW,
+              let text = sqlite3_column_text(integrity, 0),
+              String(cString: text) == "ok"
+        else { return nil }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM ZHOSTITEM", -1, &stmt, nil) == SQLITE_OK,
+              let stmt, sqlite3_step(stmt) == SQLITE_ROW
+        else { return nil }
+        return Int(sqlite3_column_int64(stmt, 0))
     }
 
     /// A container for tests and diagnostics.

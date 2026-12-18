@@ -10,9 +10,52 @@ struct ExportHostsView: View {
     @State private var showExporter = false
     @State private var exportData: Data?
     @State private var showImport = false
+    @State private var health = HealthInfo()
+
+    private struct HealthInfo {
+        var snapshotDay: String?
+        var journalTimestamp: String?
+        var journalHostCount = 0
+        var missingJournalHosts = 0
+        var restoredHosts = 0
+        var wipeDetectedAt: String?
+    }
 
     var body: some View {
         Form {
+            Section(i18n.t(.dataHealth)) {
+                Text(i18n.tr(.dataHealthHosts, args: allHosts.count))
+                Text(i18n.tr(.dataHealthStore, args: BonkStore.productionURL.path))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                if let day = health.snapshotDay {
+                    Text(i18n.tr(.dataHealthSnapshot, args: day))
+                } else {
+                    Text(i18n.t(.dataHealthSnapshotNone))
+                        .foregroundStyle(.secondary)
+                }
+                if let timestamp = health.journalTimestamp {
+                    Text(i18n.tr(.dataHealthJournal, args: timestamp, health.journalHostCount))
+                } else {
+                    Text(i18n.t(.dataHealthJournalNone))
+                        .foregroundStyle(.secondary)
+                }
+                if health.missingJournalHosts > 0 {
+                    Button(i18n.tr(.dataHealthRestoreMissing, args: health.missingJournalHosts)) {
+                        _ = BonkJournal.restoreMissing(context: modelContext)
+                        refreshHealth()
+                    }
+                }
+                if health.restoredHosts > 0 {
+                    Text(i18n.tr(.dataHealthRecovered, args: health.restoredHosts))
+                        .foregroundStyle(.orange)
+                }
+                if let wipe = health.wipeDetectedAt {
+                    Text(i18n.tr(.dataHealthWipe, args: wipe))
+                        .foregroundStyle(.orange)
+                }
+            }
             Section(i18n.t(.exportHostsTitle)) {
                 Text(i18n.t(.exportHostsDesc))
                     .font(.caption).foregroundStyle(.secondary)
@@ -41,7 +84,25 @@ struct ExportHostsView: View {
             UnifiedImportView(modelContext: modelContext)
         }
         .onChange(of: includeSecrets) { _, _ in prepareExport() }
-        .onAppear { prepareExport() }
+        .onChange(of: allHosts.count) { _, _ in refreshHealth() }
+        .onAppear {
+            prepareExport()
+            refreshHealth()
+        }
+    }
+
+    private func refreshHealth() {
+        let defaults = UserDefaults.standard
+        let entry = BonkJournal.latestValidEntry()
+        let existingIDs = Set(allHosts.map(\.id.uuidString))
+        health = HealthInfo(
+            snapshotDay: StoreBackupManager.latestRestorableSnapshotDay(),
+            journalTimestamp: entry?.timestamp,
+            journalHostCount: entry?.hosts.count ?? 0,
+            missingJournalHosts: entry?.hosts.filter { !existingIDs.contains($0.id) }.count ?? 0,
+            restoredHosts: defaults.integer(forKey: BonkJournal.restoredHostsKey),
+            wipeDetectedAt: defaults.string(forKey: StoreHealthGuard.wipeDetectedKey)
+        )
     }
 
     private func prepareExport() {
